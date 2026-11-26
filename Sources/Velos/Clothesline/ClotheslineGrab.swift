@@ -7,18 +7,16 @@ import AppKit
 import SwiftUI
 
 /// 每张照片接 AppKit 的拖放，拖进任何 App 都是真正的文件：
-/// - 鼠标停在卡片上出现按钮：左上 ✕ 取下，右上 钉在绳上，右下 复制、钉图（钉到屏幕上）
-/// - ⌘ 单击：加选 / 取消一张；⇧ 单击：从上次选的那张一路选到这张；单纯单击只是清掉选中（不复制）
+/// - 鼠标停在卡片上出现按钮：左上 钉在绳上，右上 ✕ 取下
+/// - 单击：复制（点在选中的几张之一上，复制选中的全部）
+/// - ⌘ 单击：加选 / 取消一张；⇧ 单击：从上次选的那张一路选到这张
 /// - 鼠标停在卡片上按空格：快速查看（按住看、松开关；点按一直开着，再点按关上）
 /// - 拖进 App、访达、桌面：放下了，它就从绳上走了、挂在那边；没地方接收就飞回绳上。选中几张时一起拖走
-/// - 拖到废纸篓、点左上角 ✕：取下
-/// - 右键：复制、快速查看、打开、共享、保存到文件、钉在绳上、钉到屏幕、在访达中显示、取下
+/// - 拖到废纸篓、点右上角 ✕：取下
+/// - 右键：只放不开菜单做不到的——打开、共享、保存到文件、钉到屏幕、在访达中显示、导出 GIF、删除文件、全部取下
 struct ClotheslineGrabArea: NSViewRepresentable {
     let item: ClotheslineItem
     let model: ClotheslineModel
-    /// 存过文件了没有：直接作为参数传进来，存好的那一刻 SwiftUI 才会重新配置点击层
-    /// （只看 item、model 的话它以为没变，画出来的按钮换了，点击层还是旧的，点了没反应）
-    let saved: Bool
 
     func makeNSView(context: Context) -> ClotheslineGrabView {
         let view = ClotheslineGrabView()
@@ -35,22 +33,23 @@ struct ClotheslineGrabArea: NSViewRepresentable {
         let model = model
         view.dragImage = item.thumb
         view.onSelect = { extending in model.select(id, extending: extending, toggling: !extending) }
-        // 按在选中的照片上：保留选中，好一起拖走；单纯点一下松开时才清掉
+        // 按在选中的照片上：保留选中，好一起拖走
         view.onPlainPress = { if !model.selectedIDs.contains(id) { model.clearSelection() } }
-        view.onPlainClick = { model.clearSelection() }
-        view.shownButtons = CardButton.shown(for: item, saved: saved)
+        // 单击（没拖）：复制。点在选中的几张之一上，复制选中的全部
+        view.onPlainClick = {
+            model.copy(id)
+            model.clearSelection()
+        }
         view.onButton = { button in
             switch button {
             case .remove: model.remove(id)
             case .pinOnLine: model.setPinnedOnLine(id, !(model.items.first { $0.id == id }?.pinned ?? false))
-            case .copy: model.copy(id)
-            case .saveFile: model.save(id)
-            case .openFile: model.reveal(id)
-            case .exportGIF: model.exportGIF(id)
-            case .trash: model.trashOriginal(id)
             }
         }
-        view.onDragStart = { model.draggingID = id }
+        view.onDragStart = {
+            model.draggingID = id
+            ClotheslineController.shared.releaseHoverKeys()
+        }
         view.onDragEnd = {
             model.draggingID = nil
             // 拖完一张：绳子先别收，等鼠标回来接着拖
@@ -76,10 +75,7 @@ struct ClotheslineGrabArea: NSViewRepresentable {
             let anyRecording = targets.contains(where: \.isLinked)
             // 存在电脑上的（截图存过文件；录屏、GIF 本来就是）
             let savedCount = targets.filter { model.savedIDs.contains($0.id) }.count
-            menu.addItem(ClosureMenuItem("复制") { model.copy(id) })
-            if count == 1 {
-                menu.addItem(ClosureMenuItem("快速查看（空格）") { model.quickLook(id) })
-            }
+            // 不开菜单就能做的不放这里：复制（单击）、快速查看（空格）、钉在绳上（左上图钉）、取下（✕、Delete）、撤销取下（⌘Z）
             menu.addItem(ClosureMenuItem("打开") { model.open(id) })
             let share = ClosureMenuItem("共享…") { view?.showSharePicker() }
             share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
@@ -89,19 +85,14 @@ struct ClotheslineGrabArea: NSViewRepresentable {
                 if savedCount < count { menu.addItem(ClosureMenuItem("保存到文件") { model.save(id) }) }
                 menu.addItem(ClosureMenuItem("钉到屏幕") { model.pinToScreen(id) })
             }
-            let allPinned = targets.allSatisfy(\.pinned)
-            menu.addItem(ClosureMenuItem(allPinned ? "取消钉在绳上" : "钉在绳上") {
-                model.setPinnedOnLine(id, !allPinned)
-            })
-            // 只有真的存在电脑上的才能在访达里找到：截图要先「存文件」（或截图时就设置了存文件），录屏、GIF 本来就是文件
+            // 只有真的存在电脑上的才能在访达里找到：截图要先「保存到文件」，录屏、GIF 本来就是文件
             if savedCount > 0 {
                 menu.addItem(ClosureMenuItem("在访达中显示") { model.reveal(id) })
             }
-            menu.addItem(.separator())
             if count == 1, targets.first?.isRecording == true {
                 menu.addItem(ClosureMenuItem("导出为 GIF") { model.exportGIF(id) })
             }
-            menu.addItem(ClosureMenuItem(count > 1 ? "取下这 \(count) 张" : "取下") { model.remove(id) })
+            menu.addItem(.separator())
             if savedCount > 0 {
                 // 「取下」不删存好的文件，这一项才把文件本身删掉（录屏、GIF 本身；截图存在截图文件夹的那张）
                 menu.addItem(ClosureMenuItem(savedCount == count ? RecordingFiles.actionTitle : "把其中存好的文件" + RecordingFiles.actionTitle) {
@@ -109,9 +100,6 @@ struct ClotheslineGrabArea: NSViewRepresentable {
                 })
             }
             menu.addItem(ClosureMenuItem("全部取下") { model.removeAll() })
-            if ClotheslineUndo.shared.canUndo {
-                menu.addItem(ClosureMenuItem("撤销取下") { ClotheslineUndo.shared.undo() })
-            }
             return menu
         }
     }
@@ -134,10 +122,6 @@ final class ClotheslineGrabView: NSView, NSDraggingSource, NSSharingServicePicke
     var onPlainClick: () -> Void = {}
     /// 点了卡片上的哪个按钮
     var onButton: (CardButton) -> Void = { _ in }
-    /// 这张卡片上有哪些按钮（见 CardButton.shown）
-    var shownButtons: [CardButton] = CardButton.allCases {
-        didSet { if shownButtons != oldValue { needsLayout = true } }   // 按钮换了：重新放悬停提示
-    }
     var onDragStart: () -> Void = {}
     var onDragEnd: () -> Void = {}
     var onTrash: () -> Void = {}
@@ -155,14 +139,14 @@ final class ClotheslineGrabView: NSView, NSDraggingSource, NSSharingServicePicke
         let p = convert(event.locationInWindow, from: nil)
         // CardButton 的位置以左上角为原点
         let topLeft = CGPoint(x: p.x, y: isFlipped ? p.y : bounds.height - p.y)
-        return shownButtons.first { $0.hitRect(in: bounds.size).contains(topLeft) }
+        return CardButton.allCases.first { $0.hitRect(in: bounds.size).contains(topLeft) }
     }
 
-    /// 按钮上的提示文字（「复制」「钉图」……）
+    /// 按钮上的提示文字（「钉在绳上」「取下」）
     override func layout() {
         super.layout()
         removeAllToolTips()
-        for button in shownButtons {
+        for button in CardButton.allCases {
             let frame = button.frame(in: bounds.size)
             let rect = isFlipped ? frame : CGRect(x: frame.minX, y: bounds.height - frame.maxY, width: frame.width, height: frame.height)
             addToolTip(rect, owner: button.help as NSString, userData: nil)
@@ -331,70 +315,34 @@ final class ClosureMenuItem: NSMenuItem {
     @objc private func fire() { handler() }
 }
 
-/// 卡片上的按钮（鼠标停在卡片上时出现），位置见 frame(in:)
+/// 卡片上的按钮（鼠标停在卡片上时出现）：左上 钉在绳上，右上 ✕ 取下。
+/// 其他操作（存文件、在访达中显示、导出 GIF、删除文件……）都在右键菜单里；单击卡片就是复制
 enum CardButton: CaseIterable {
-    case remove, pinOnLine, copy, saveFile, openFile, exportGIF, trash
-
-    /// 这张卡片上有哪些：截图有存文件，录屏有 GIF 和删除，GIF 有删除。
-    /// 钉图不放按钮（截图时工具栏上就能直接钉图），右键菜单里还有「钉到屏幕」
-    /// 录屏、GIF 本来就是存好的文件，所以没有「存文件」
-    /// - Parameter saved: 已经存成文件了（截图存过；录屏、GIF 本来就是）：左下角换成删除，复制前面多一个「打开文件位置」
-    @MainActor
-    static func shown(for item: ClotheslineItem, saved: Bool) -> [CardButton] {
-        allCases.filter { button in
-            switch button {
-            case .saveFile: !item.isLinked && !saved
-            case .openFile: saved
-            case .exportGIF: item.isRecording
-            case .trash: saved
-            default: true
-            }
-        }
-    }
+    case pinOnLine, remove
 
     static let size: CGFloat = 26
     static let inset: CGFloat = 4
-    static let gap: CGFloat = 5
 
     var symbol: String {
         switch self {
+        case .pinOnLine: Glyph.pin   // 自己画的斜着的图钉（VelosIcons.drawPin）
         case .remove: "xmark"
-        case .pinOnLine: "hanger"
-        case .copy: "doc.on.doc"
-        case .saveFile: "square.and.arrow.down"
-        case .openFile: "folder"
-        case .exportGIF: "GIF"   // 画成文字（见 ClotheslineViews）
-        case .trash: "trash"
         }
     }
 
     @MainActor var help: String {
         switch self {
-        case .remove: "取下"
         case .pinOnLine: "钉在绳上"
-        case .copy: "复制"
-        case .saveFile: "存文件"
-        case .openFile: "在访达中显示"
-        case .exportGIF: "导出为 GIF"
-        case .trash: RecordingFiles.deletesForever ? "永久删除" : "移到废纸篓"
+        case .remove: "取下"
         }
     }
 
-    /// 按钮在卡片里的位置（左上角为原点）。
-    /// 截图：左上 ✕；右上 衣架；右下 复制；左下 存文件。存好后：左下换成删除，复制前面多一个打开文件位置。
-    /// 录屏：左上 ✕；右上 衣架；右下 GIF、打开文件位置、复制（复制在最右）；左下 删除。GIF：同录屏，没有 GIF 按钮
+    /// 按钮在卡片里的位置（左上角为原点）
     func frame(in card: CGSize) -> CGRect {
         let s = Self.size, i = Self.inset
-        let right = card.width - i - s, secondFromRight = card.width - i - s * 2 - Self.gap
-        let thirdFromRight = card.width - i - s * 3 - Self.gap * 2
-        let bottom = card.height - i - s
         switch self {
-        case .remove: return CGRect(x: i, y: i, width: s, height: s)
-        case .pinOnLine: return CGRect(x: right, y: i, width: s, height: s)
-        case .copy: return CGRect(x: right, y: bottom, width: s, height: s)
-        case .openFile: return CGRect(x: secondFromRight, y: bottom, width: s, height: s)
-        case .exportGIF: return CGRect(x: thirdFromRight, y: bottom, width: s, height: s)
-        case .trash, .saveFile: return CGRect(x: i, y: bottom, width: s, height: s)   // 两个不会同时出现
+        case .pinOnLine: return CGRect(x: i, y: i, width: s, height: s)
+        case .remove: return CGRect(x: card.width - i - s, y: i, width: s, height: s)
         }
     }
 

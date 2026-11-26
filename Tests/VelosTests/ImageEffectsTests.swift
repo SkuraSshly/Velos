@@ -56,6 +56,27 @@ import Testing
         #expect(ImageEffects.measuredCornerRadius(of: solid(width: 50, height: 50)) == 0)
     }
 
+    @Test func 左上角有一大块透明但不是圆角时不当成大圆角() throws {
+        // 10 像素圆角的窗口，左上角又挖掉一块 60×40 的透明（像自己画标题栏的 App）
+        let context = CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 300, height: 200), cornerWidth: 10, cornerHeight: 10, transform: nil))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fillPath()
+        context.clear(CGRect(x: 0, y: 160, width: 60, height: 40))   // CGContext 的 y 从下往上：这是左上角
+        let radius = try #require(ImageEffects.measuredCornerRadius(of: context.makeImage()!))
+        #expect(abs(radius - 10) <= 3)
+        // 只有左上角是直角：取最小的，0
+        let square = CGContext(data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        square.setFillColor(CGColor(gray: 1, alpha: 1))
+        square.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+        square.clear(CGRect(x: 270, y: 0, width: 30, height: 30))
+        #expect(ImageEffects.measuredCornerRadius(of: square.makeImage()!) == 0)
+    }
+
     @Test func 最近截图的文件名读得回时间和缩放倍数() throws {
         let date = Date(timeIntervalSince1970: 1_800_000_000.123)
         let name = ScreenshotHistory.fileName(date: date, scale: 2)

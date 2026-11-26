@@ -29,24 +29,38 @@ enum ImageEffects {
     }
 
     /// 从窗口单独截下的图（不带阴影，圆角外透明）量出窗口的圆角（像素）。
-    /// 沿左上角的对角线往里找第一个不透明的像素：圆角半径 r 的圆弧和对角线交在 r × (1 − 1/√2) 处
+    /// 四个角各沿对角线往里找第一个不透明的像素（圆角半径 r 的圆弧和对角线交在 r × (1 − 1/√2) 处），
+    /// 再看两条边在圆弧外是不是不透明的——不是就说明那块透明不是圆角（例如自己画标题栏的 App），这个角不算。
+    /// 取量得出的角里最小的：直角窗口得 0；一个角都量不出返回 nil
     static func measuredCornerRadius(of windowImage: CGImage) -> CGFloat? {
         let size = min(windowImage.width, windowImage.height, 160)
-        guard size >= 4,
-              let corner = windowImage.cropping(to: CGRect(x: 0, y: 0, width: size, height: size)),
-              let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        context.draw(corner, in: CGRect(x: 0, y: 0, width: size, height: size))
-        // 位图第 0 行是图的最上面一行（CGContext 的内存从上往下排）
-        for i in 0..<size {
-            let alpha = data[(i * size + i) * 4 + 3]
-            if alpha >= 128 {
-                return i == 0 ? 0 : (CGFloat(i) / (1 - 1 / 2.0.squareRoot())).rounded()
+        guard size >= 4 else { return nil }
+        let w = windowImage.width, h = windowImage.height
+        // 每个角：裁出的方块在原图里的位置，以及从角往里走时 x、y 是增大还是减小
+        let corners: [(origin: CGPoint, flipX: Bool, flipY: Bool)] = [
+            (CGPoint(x: 0, y: 0), false, false), (CGPoint(x: w - size, y: 0), true, false),
+            (CGPoint(x: 0, y: h - size), false, true), (CGPoint(x: w - size, y: h - size), true, true),
+        ]
+        let radii = corners.compactMap { corner -> CGFloat? in
+            guard let crop = windowImage.cropping(to: CGRect(origin: corner.origin, size: CGSize(width: size, height: size))),
+                  let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: size, height: size))
+            // 位图第 0 行是图的最上面一行（CGContext 的内存从上往下排）；(dx, dy) 是离这个角的距离
+            func opaque(_ dx: Int, _ dy: Int) -> Bool {
+                let x = corner.flipX ? size - 1 - dx : dx, y = corner.flipY ? size - 1 - dy : dy
+                return data[(y * size + x) * 4 + 3] >= 128
             }
+            guard let i = (0..<size).first(where: { opaque($0, $0) }) else { return nil }
+            if i == 0 { return 0 }
+            let radius = (CGFloat(i) / (1 - 1 / 2.0.squareRoot())).rounded()
+            let edge = Int(radius) + 2
+            guard edge < size, opaque(edge, 0), opaque(0, edge) else { return nil }
+            return radius
         }
-        return nil   // 整个角都是透明的：不是正常的窗口
+        return radii.min()
     }
 
     // MARK: - 合成

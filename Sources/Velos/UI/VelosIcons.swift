@@ -75,6 +75,7 @@ enum VelosIcons {
         let draw: (() -> Void)? = switch name {
         case Glyph.clothesline: { drawClothesline() }
         case Glyph.longCapture: { drawLongCapture() }
+        case Glyph.pin: { drawPin() }
         default: nil
         }
         guard let draw else { return nil }
@@ -92,6 +93,35 @@ enum VelosIcons {
     }
 
     private static var sized: [String: NSImage] = [:]
+
+    /// 图钉（钉在绳上）：在 18 × 18 的坐标里画（y 轴向下）。
+    /// 简化的图钉：顶上一块钉帽、收窄的钉身、一块宽的底托、一根钉尖，整个往左上斜 45°（钉帽朝左上）
+    static func drawPin(color: NSColor = .black) {
+        color.set()
+        NSGraphicsContext.saveGraphicsState()
+        let tilt = NSAffineTransform()
+        tilt.translateX(by: 9, yBy: 9)
+        tilt.rotate(byDegrees: -45)   // y 轴向下时负角度是逆时针：钉帽转到左上
+        tilt.translateX(by: -9, yBy: -9)
+        tilt.concat()
+        // 先按竖直的图钉画：钉帽在上，钉尖朝下
+        NSBezierPath(roundedRect: CGRect(x: 5.8, y: 1.6, width: 6.4, height: 2.4), xRadius: 1.1, yRadius: 1.1).fill()
+        let body = NSBezierPath()
+        body.move(to: CGPoint(x: 7.0, y: 3.6))
+        body.line(to: CGPoint(x: 11.0, y: 3.6))
+        body.line(to: CGPoint(x: 10.4, y: 8.4))
+        body.line(to: CGPoint(x: 7.6, y: 8.4))
+        body.close()
+        body.fill()
+        NSBezierPath(roundedRect: CGRect(x: 4.8, y: 8.0, width: 8.4, height: 2.0), xRadius: 1.0, yRadius: 1.0).fill()
+        let needle = NSBezierPath()
+        needle.lineWidth = 1.4
+        needle.lineCapStyle = .round
+        needle.move(to: CGPoint(x: 9, y: 10))
+        needle.line(to: CGPoint(x: 9, y: 16.2))
+        needle.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
 
     /// 在 18 × 18 的坐标里画（y 轴向下）
     static func drawLongCapture(color: NSColor = .black) {
@@ -130,6 +160,7 @@ enum VelosIcons {
 struct Glyph: View {
     static let clothesline = "velos.clothesline"
     static let longCapture = "velos.longCapture"
+    static let pin = "velos.pin"
 
     let name: String
     /// 和系统图标的字号一样大

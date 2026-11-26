@@ -98,7 +98,7 @@ final class RecordingManager: ObservableObject {
         countdown.run()
     }
 
-    /// 倒计时期间取消（倒计时卡片上按 Esc、点一下，或按录屏快捷键）
+    /// 倒计时期间取消（按 Esc、点一下数字，或按录屏快捷键）
     func cancelCountdown() {
         countdown?.finish(.cancelled)
     }

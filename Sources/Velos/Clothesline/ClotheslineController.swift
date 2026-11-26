@@ -761,6 +761,14 @@ final class ClotheslineController {
         }
     }
 
+    /// 开始把图片拖走：鼠标不再「停在卡片上」，空格、Delete 马上还给系统。
+    /// 拖放过程中收不到鼠标移动，不在这里还的话，放进聊天框后按空格会打开预览而不是打出空格
+    func releaseHoverKeys() {
+        hoveredID = nil
+        ClotheslineQuickLook.shared.pointerOver([], index: nil)
+        updateDeleteKey(pointerOnLine: false)
+    }
+
     /// 按 Delete：有选中的就取下选中的全部，否则取下鼠标指着的那张（和右键「取下」一样，⌘Z 能放回来）
     private func deletePressed() {
         guard let id = model.selectedIDs.first(where: { id in model.items.contains { $0.id == id } }) ?? hoveredID else { return }

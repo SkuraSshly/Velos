@@ -52,7 +52,7 @@ enum ClotheslineSize: String, CaseIterable, Identifiable {
 final class ClotheslineModel: ObservableObject {
     @Published private(set) var items: [ClotheslineItem] = []
     @Published private(set) var doneIDs: Set<URL> = []
-    /// 真的存在电脑上的（截图存过文件；录屏、GIF 本来就是文件）：左下角是删除，复制前面是「打开文件位置」
+    /// 真的存在电脑上的（截图存过文件；录屏、GIF 本来就是文件）：右键菜单里有「在访达中显示」和删除文件
     @Published private(set) var savedIDs: Set<URL> = []
     /// 刚做完的事在卡片下面显示的小标签（「已复制」「已存好」）
     private(set) var doneText = "已复制"
@@ -286,7 +286,7 @@ final class ClotheslineModel: ObservableObject {
         let photos = targets(id).filter { !$0.isLinked }
         for item in photos {
             guard let capture = capture(of: item) else { continue }
-            // 存好后，这张的「存文件」按钮换成删除，复制前面多一个「打开文件位置」
+            // 存好后右键菜单里多出「在访达中显示」「移到废纸篓」
             ScreenshotOutput.save(capture) { [weak self] _ in self?.refreshSaved() }
         }
         if !photos.isEmpty { showDone("已存好", on: photos) }

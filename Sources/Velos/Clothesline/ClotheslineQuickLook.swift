@@ -9,7 +9,7 @@ import Quartz
 /// 晾衣绳上的空格键：用系统自带的「快速查看」（和访达里按空格一样）看截图。
 ///
 /// - 按住空格：打开预览，松开就关，回到原来的地方
-/// - 点按空格（按下很快就松开）：预览一直开着；再点按一次空格关上（Esc 也行）
+/// - 点按空格（预览出来前后很快就松开）：预览一直开着；再点按一次空格关上（Esc 也行）
 /// - 预览开着时 ← → 看绳上前一张、后一张
 ///
 /// 空格只在鼠标停在卡片上（或预览开着）时借用：注册成临时的全局快捷键，这时按空格不会传给当前的 App；
@@ -19,7 +19,7 @@ import Quartz
 final class ClotheslineQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     static let shared = ClotheslineQuickLook()
 
-    /// 按住超过这么久再松开 = 按住看；更短 = 点按（预览一直开着）
+    /// 预览出来后按住超过这么久再松开 = 按住看；更短 = 点按（预览一直开着）
     static let holdThreshold: TimeInterval = 0.3
 
     private var urls: [URL] = []
@@ -32,9 +32,9 @@ final class ClotheslineQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewP
     /// 鼠标停在哪张卡片上：按空格就看这张（绳上的全部截图，← → 可以翻）
     private var hovered: (entries: [ScreenshotHistory.Entry], index: Int)?
     private var spaceKey: UInt32?
-    /// 这次按下空格打开预览的时刻（按住看：松开时关）；nil 表示这次按下不是打开
-    private var openedAt: Date?
     private var spaceDown = false
+    /// 这次按下空格打开的预览出来的时刻（按住看：松开时关）；nil 表示这次按下不是打开
+    private var openedAt: Date?
     /// 打开预览前在前台的 App：关上后把焦点还回去
     private var previousApp: NSRunningApplication?
 
@@ -79,15 +79,17 @@ final class ClotheslineQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewP
             openedAt = nil
             close()
         } else if let hovered {
-            openedAt = Date()
             show(hovered.entries, at: hovered.index)
+            // 从预览真正出来算起：系统打开预览要 0.1～0.5 秒，从按下就算的话，
+            // 点按一下松开时可能已经超过 holdThreshold，被当成「按住看」马上关掉
+            openedAt = Date()
         }
     }
 
     private func spaceReleased() {
         spaceDown = false
         defer { openedAt = nil }
-        // 按住看：按了一会儿才松开 → 关；很快就松开 → 点按，预览一直开着
+        // 按住看：预览出来后又按了一会儿才松开 → 关；很快就松开 → 点按，预览一直开着
         if let openedAt, Date().timeIntervalSince(openedAt) >= Self.holdThreshold, isOpen {
             close()
         }
@@ -101,7 +103,7 @@ final class ClotheslineQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewP
         guard urls.count == entries.count, let panel = QLPreviewPanel.shared() else { return }
         self.urls = urls
         self.entries = entries
-        editedBaseline = Dictionary(uniqueKeysWithValues: urls.map { ($0, Self.modificationDate($0)) })
+        editedBaseline = Dictionary(urls.map { ($0, Self.modificationDate($0)) }, uniquingKeysWith: { first, _ in first })
         if !NSApp.isActive {
             previousApp = NSWorkspace.shared.frontmostApplication
             NSApp.activate()
@@ -144,7 +146,7 @@ final class ClotheslineQuickLook: NSObject, QLPreviewPanelDataSource, QLPreviewP
             guard let before = editedBaseline[url], Self.modificationDate(url) != before else { continue }
             ScreenshotHistory.shared.replace(entries[index], withContentsOf: url)
         }
-        editedBaseline = Dictionary(uniqueKeysWithValues: urls.map { ($0, Self.modificationDate($0)) })
+        editedBaseline = Dictionary(urls.map { ($0, Self.modificationDate($0)) }, uniquingKeysWith: { first, _ in first })
     }
 
     private static func modificationDate(_ url: URL) -> Date? {

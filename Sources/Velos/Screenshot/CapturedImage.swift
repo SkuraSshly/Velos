@@ -68,6 +68,14 @@ final class CapturedImage {
         FileManager.default.temporaryDirectory.appendingPathComponent("Velos", isDirectory: true)
     }
 
+    /// 一张图拖拽用的文件：每张图一个小文件夹，文件名照样是好看的「截图 2026-11-14 14.03.01.png」。
+    /// 同一秒截了两张时文件名一样，放在同一个文件夹里会互相顶替（拖出去的、预览看到的成了另一张）
+    /// - Parameter key: 这张图独有的名字（不会和别的图重复）
+    static func sharingURL(key: String, date: Date) -> URL {
+        sharingDirectory.appendingPathComponent(key, isDirectory: true)
+            .appendingPathComponent(SaveLocation.fileName(prefix: "截图", fileExtension: "png", date: date))
+    }
+
     /// 启动时删除一天前留下的拖拽临时文件（拖出去的文件对方 App 早已拷走），不让它们越积越多
     nonisolated static func removeStaleSharingFiles(olderThan age: TimeInterval = 24 * 3600) {
         let manager = FileManager.default
@@ -83,12 +91,11 @@ final class CapturedImage {
     /// 已保存就用保存的文件，否则在临时目录写一个 PNG（下次启动时清理一天前的）
     func fileForSharing() -> URL? {
         if let fileURL, FileManager.default.fileExists(atPath: fileURL.path) { return fileURL }
-        let directory = Self.sharingDirectory
-        let url = directory.appendingPathComponent(SaveLocation.fileName(prefix: "截图", fileExtension: "png", date: date))
+        let url = Self.sharingURL(key: String(Int64(date.timeIntervalSince1970 * 1000)), date: date)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         guard let data = pngData() else { return nil }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
             return url
         } catch {

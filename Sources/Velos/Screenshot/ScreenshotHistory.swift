@@ -13,7 +13,7 @@ import UniformTypeIdentifiers
 /// - 钉在绳上的（pinned.json 里记着文件名）不会因为数量超了被挤掉
 /// - 保留多少张：晾衣绳设置里的数量（至少 20 张）
 /// - 不占内存：平时不读取，只在放下晾衣绳时读缩略图
-/// - 设置里关掉晾衣绳时，整个文件夹清空
+/// - 设置里关掉晾衣绳时，整个文件夹移到废纸篓（叫「晾衣绳上的截图 日期」，还能放回来）
 /// - 文件名就是时间和缩放倍数，例如 20261114-140301-123@2x.png，不另存索引
 @MainActor
 final class ScreenshotHistory {
@@ -68,10 +68,10 @@ final class ScreenshotHistory {
 
     private init() {}
 
-    /// 关掉晾衣绳时清空（设置进程里改的也会同步过来）
+    /// 关掉晾衣绳时移到废纸篓（设置进程里改的也会同步过来）
     func start() {
         observer = Preferences.shared.$clotheslineEnabled.removeDuplicates().dropFirst().sink { enabled in
-            if !enabled { ScreenshotHistory.shared.clear() }
+            if !enabled { ScreenshotHistory.shared.moveAllToTrash() }
         }
     }
 
@@ -428,7 +428,32 @@ final class ScreenshotHistory {
         return CapturedImage(image: image, scale: entry.scale, sourceRect: CGRect(origin: origin, size: size))
     }
 
-    /// 清空（关掉晾衣绳时）
+    /// 关掉晾衣绳时：整个文件夹移到废纸篓，不直接删——只是想暂时关一下的话，东西还能从废纸篓放回来。
+    /// 先改名成「晾衣绳上的截图 2026-11-26 10.03.01」再移过去，在废纸篓里一眼认得出
+    func moveAllToTrash() {
+        let directory = Self.directory
+        let name = SaveLocation.fileName(prefix: "晾衣绳上的截图", fileExtension: "", date: Date())
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        Task.detached(priority: .utility) {
+            let manager = FileManager.default
+            guard manager.fileExists(atPath: directory.path) else { return }
+            let renamed = directory.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
+            do {
+                try manager.moveItem(at: directory, to: renamed)
+                try manager.trashItem(at: renamed, resultingItemURL: nil)
+            } catch {
+                // 移不进废纸篓（例如改名失败）：原样留着，不删
+                if manager.fileExists(atPath: renamed.path), !manager.fileExists(atPath: directory.path) {
+                    try? manager.moveItem(at: renamed, to: directory)
+                }
+                Log.capture.error("最近截图：移到废纸篓失败 \(error.localizedDescription, privacy: .public)")
+            }
+            Self.postChange()
+        }
+        Log.capture.notice("最近截图：已移到废纸篓")
+    }
+
+    /// 清空（只给自测用：测试自己的临时文件夹）
     func clear() {
         let directory = Self.directory
         Task.detached(priority: .utility) {
@@ -519,11 +544,10 @@ final class ScreenshotHistory {
     /// 放在拖拽用的临时文件夹里（Velos 启动时清理一天前的）
     func sharingFile(for entry: Entry) -> URL? {
         if entry.isLinked { return entry.fileURL }
-        let directory = CapturedImage.sharingDirectory
-        let url = directory.appendingPathComponent(SaveLocation.fileName(prefix: "截图", fileExtension: "png", date: entry.date))
+        let url = CapturedImage.sharingURL(key: entry.url.deletingPathExtension().lastPathComponent, date: entry.date)
         if FileManager.default.fileExists(atPath: url.path) { return url }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: entry.url, to: url)
             return url
         } catch {

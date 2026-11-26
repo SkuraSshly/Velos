@@ -340,17 +340,10 @@ struct PeggedView: View {
             .overlay {
                 // 卡片上的按钮：画在这里，点击由盖在上面的 GrabView 按同样的位置处理（见 CardButton）
                 GeometryReader { geo in
-                    ForEach(CardButton.shown(for: item, saved: model.savedIDs.contains(item.id)), id: \.self) { button in
+                    ForEach(CardButton.allCases, id: \.self) { button in
                         let frame = button.frame(in: geo.size)
                         let on = button == .pinOnLine && item.pinned
-                        Group {
-                            if button == .exportGIF {
-                                Text("GIF").font(.system(size: 9, weight: .heavy, design: .rounded))
-                            } else {
-                                Image(systemName: button.symbol)
-                                    .font(.system(size: button == .remove ? 11 : 13, weight: .bold))
-                            }
-                        }
+                        Glyph(button.symbol, size: button == .remove ? 11 : 13, weight: .bold)
                         .foregroundStyle(on ? Color.white : Color.primary)
                         .frame(width: frame.width, height: frame.height)
                         .background(on ? Circle().fill(Color(nsColor: WarmPalette.accent)) : nil)
@@ -362,7 +355,7 @@ struct PeggedView: View {
                 }
                 .allowsHitTesting(false)
             }
-            .overlay(ClotheslineGrabArea(item: item, model: model, saved: model.savedIDs.contains(item.id)))
+            .overlay(ClotheslineGrabArea(item: item, model: model))
             .overlay(alignment: .bottom) {
                 if copied {
                     Label(model.doneText, systemImage: "checkmark")
