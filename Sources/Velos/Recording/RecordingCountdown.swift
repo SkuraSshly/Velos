@@ -51,6 +51,7 @@ final class RecordingCountdown: NSPanel {
 
     /// 显示并开始倒数
     func run() {
+        SoundEffects.warmUp()   // 第一声「3」不用等蓝牙耳机醒
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
         show(remaining)

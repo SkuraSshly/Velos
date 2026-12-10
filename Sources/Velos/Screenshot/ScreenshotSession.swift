@@ -119,6 +119,7 @@ final class ScreenshotSession: OverlayEventHandler {
         startTime = .now
         activeDisplayID = NSScreen.underMouse?.displayID ?? 0
         frontmost = FrontmostAppGuard()
+        SoundEffects.warmUp()   // 截完要「咔嚓」：先把音频通道打开，蓝牙耳机不用等
         // 截图过程中如果显示器配置变了（插拔外接屏、改分辨率），底图就对不上了，直接取消
         observe(NSApplication.didChangeScreenParametersNotification) { $0.cancel() }
         Task {

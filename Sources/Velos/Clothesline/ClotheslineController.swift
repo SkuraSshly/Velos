@@ -378,6 +378,7 @@ final class ClotheslineController {
         }
         installClickMonitors()
         updateMonitoring()
+        SoundEffects.warmUp()   // 绳上的操作会响：先把音频通道打开
         Log.capture.notice("晾衣绳：放下来（\(onPurpose ? "快捷键或菜单" : "按住 ⌥ 移到最上面或拖图片过来", privacy: .public)），\(self.model.items.count) 张")
     }
 

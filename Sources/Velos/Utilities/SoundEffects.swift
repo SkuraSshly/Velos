@@ -4,20 +4,24 @@
 // 什么时候响也照网站：截图「咔嚓」后马上挂上绳「叮」；取下、删除、拖到废纸篓都是同一声；拖进别的 App「嗖」，拖进访达不响。
 // 录屏倒计时、开始 / 结束（网站上没有）用系统的提示音。
 
-import AppKit
+import AVFoundation
 
 /// 操作时的小声音（设置 › 通用 › 声音，默认开）。
 ///
-/// 截图和晾衣绳的声音在第一次用到时合成成一小段声音（几十 KB，存在内存里重复用），录屏的用系统自带的声音；
-/// 不打包任何音频文件。没开声音时什么都不做。声音在后台线程开始播放：准备声音要一两帧，放在主线程会让同时进行的动画顿一下。
+/// 截图和晾衣绳的声音在第一次用到时合成（存在内存里重复用），录屏的用系统自带的声音；不打包任何音频文件。没开声音时什么都不做。
+///
+/// 用一个常驻的音频引擎放：每一声都新开一个播放的话，蓝牙耳机闲着时系统会让它的音频通道歇着，
+/// 新开播放要先把通道叫醒，声音会晚好几百毫秒。所以引擎在要响之前就打开（warmUp：截图界面出来、
+/// 放下晾衣绳、录屏倒计时开始时），一直开到闲了 10 秒再关；剩下的只有蓝牙本身的 0.15～0.3 秒。
+/// 只放声音、不用麦克风，不会把耳机切到通话模式。引擎的操作都在一条后台队列上，不卡主线程的动画。
 @MainActor
 enum SoundEffects {
-    enum Effect {
+    enum Effect: CaseIterable {
         /// 截图完成：「咔嚓」
         case shutter
         /// 挂到晾衣绳上、撤销放回、钉在绳上：「叮」
         case hang
-        /// 从晾衣绳上取下（✕、Delete、右键取下、全部取下）
+        /// 从晾衣绳上取下（✕、Delete、全部取下）
         case takeDown
         /// 删除文件、拖到程序坞的废纸篓上
         case trash
@@ -29,7 +33,7 @@ enum SoundEffects {
         case recordStart, recordStop
 
         /// 合成的声音（48kHz 单声道采样）；系统自带的声音（倒计时、开始 / 结束录屏）是 nil
-        private var samples: [Float]? {
+        fileprivate var samples: [Float]? {
             switch self {
             case .shutter: SynthesizedSound.shutter
             case .hang: SynthesizedSound.tink
@@ -39,48 +43,138 @@ enum SoundEffects {
             }
         }
 
-        fileprivate func load() -> (sound: NSSound, samples: [Float]?)? {
-            if let samples { return NSSound(data: SynthesizedSound.wav(samples)).map { ($0, samples) } }
-            return systemSound.map { ($0, nil) }
-        }
-
-        /// 系统自带的声音（倒计时、开始 / 结束录屏）
-        private var systemSound: NSSound? {
-            let systemSounds = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/"
+        /// 系统自带的声音文件和音量
+        fileprivate var systemFile: (path: String, volume: Float)? {
+            let systemSounds = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/"
             switch self {
             case .shutter, .hang, .takeDown, .trash, .send: return nil
-            case .countdown:
-                let sound = NSSound(named: "Morse")?.copy() as? NSSound
-                sound?.volume = 0.3
-                return sound
-            case .recordStart, .recordStop:
-                let sound = NSSound(contentsOfFile: systemSounds + (self == .recordStart ? "system/begin_record.caf" : "system/end_record.caf"),
-                                    byReference: true)
-                sound?.volume = 0.6
-                return sound
+            case .countdown: return ("/System/Library/Sounds/Morse.aiff", 0.3)
+            case .recordStart: return (systemSounds + "begin_record.caf", 0.6)
+            case .recordStop: return (systemSounds + "end_record.caf", 0.6)
             }
         }
     }
-
-    /// 每种声音准备一次（合成的声音连采样一起留着），之后每次放复制一份：几声可以叠着放，互不打断
-    private static var loaded: [Effect: (sound: NSSound, samples: [Float]?)] = [:]
-    private static let queue = DispatchQueue(label: "local.velos.sounds", qos: .userInitiated)
 
     /// 放了一声合成的声音（48kHz 单声道采样）。录屏时由录屏接上，把这一声混进音轨，录完摘掉
     static var onSynthesizedSound: (([Float]) -> Void)?
 
     static func play(_ effect: Effect) {
         guard Preferences.shared.soundEffects else { return }
-        guard let prepared = loaded[effect] ?? effect.load() else { return }
-        loaded[effect] = prepared
-        guard let sound = prepared.sound.copy() as? NSSound else { return }
-        queue.async { sound.play() }
-        if let samples = prepared.samples { onSynthesizedSound?(samples) }
+        let samples = SoundPlayer.shared.play(effect)
+        if let samples { onSynthesizedSound?(samples) }
+    }
+
+    /// 马上可能要响了：先把音频通道打开（蓝牙耳机不用等它醒）。没开声音时什么都不做
+    static func warmUp() {
+        guard Preferences.shared.soundEffects else { return }
+        SoundPlayer.shared.warmUp()
+    }
+}
+
+/// 常驻的音频引擎：每种声音一个播放器（几声能叠着放），声音第一次用到时准备好，之后重复用
+private final class SoundPlayer: @unchecked Sendable {
+    static let shared = SoundPlayer()
+
+    /// 闲了这么久就关掉引擎（不一直占着耳机、不费电）
+    private static let idleTimeout: TimeInterval = 10
+
+    private let engine = AVAudioEngine()
+    private let queue = DispatchQueue(label: "local.velos.sounds", qos: .userInitiated)
+    /// 每种声音：播放器（叠着放时轮流用）和它的声音
+    private var voices: [SoundEffects.Effect: (players: [AVAudioPlayerNode], buffer: AVAudioPCMBuffer, next: Int)] = [:]
+    /// 合成声音的采样（录屏时混进音轨用）；只在主线程读写
+    @MainActor private var synthesized: [SoundEffects.Effect: [Float]] = [:]
+    private var stopWork: DispatchWorkItem?
+
+    /// 放一声；返回合成声音的采样（系统声音返回 nil）
+    @MainActor func play(_ effect: SoundEffects.Effect) -> [Float]? {
+        var samples = synthesized[effect]
+        if samples == nil, let made = effect.samples {
+            samples = made
+            synthesized[effect] = made
+        }
+        let source = samples
+        queue.async { self.start(effect, samples: source) }
+        return samples
+    }
+
+    @MainActor func warmUp() {
+        queue.async {
+            self.ensureRunning()
+            self.scheduleStop()
+        }
+    }
+
+    // MARK: - 后台队列
+
+    private func start(_ effect: SoundEffects.Effect, samples: [Float]?) {
+        guard var voice = voices[effect] ?? makeVoice(effect, samples: samples) else { return }
+        guard ensureRunning() else { return }
+        let player = voice.players[voice.next]
+        voice.next = (voice.next + 1) % voice.players.count
+        voices[effect] = voice
+        player.stop()
+        player.scheduleBuffer(voice.buffer, at: nil)
+        player.play()
+        scheduleStop()
+    }
+
+    /// 准备一种声音：读进内存，接上三个播放器（同一声连着响时轮流用，互不打断）
+    private func makeVoice(_ effect: SoundEffects.Effect, samples: [Float]?) -> (players: [AVAudioPlayerNode], buffer: AVAudioPCMBuffer, next: Int)? {
+        var volume: Float = 1
+        let buffer: AVAudioPCMBuffer
+        if let samples {
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: SynthesizedSound.sampleRate, channels: 1),
+                  let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
+            pcm.frameLength = pcm.frameCapacity
+            samples.withUnsafeBufferPointer { pcm.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+            buffer = pcm
+        } else if let system = effect.systemFile {
+            guard let file = try? AVAudioFile(forReading: URL(fileURLWithPath: system.path)),
+                  let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
+                  (try? file.read(into: pcm)) != nil else { return nil }
+            buffer = pcm
+            volume = system.volume
+        } else {
+            return nil
+        }
+        let players = (0..<3).map { _ in
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: buffer.format)
+            player.volume = volume
+            return player
+        }
+        let voice = (players: players, buffer: buffer, next: 0)
+        voices[effect] = voice
+        return voice
+    }
+
+    /// 引擎开着（换了耳机、蓝牙断开重连后系统会把它停掉，这里再开）
+    @discardableResult
+    private func ensureRunning() -> Bool {
+        if engine.isRunning { return true }
+        _ = engine.mainMixerNode   // 没有任何播放器时也要有输出，才开得起来
+        do {
+            try engine.start()
+            return true
+        } catch {
+            Log.capture.error("声音：打开音频引擎失败 \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+    }
+
+    /// 最后一次用到后 10 秒关掉引擎
+    private func scheduleStop() {
+        stopWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.engine.pause() }
+        stopWork = work
+        queue.asyncAfter(deadline: .now() + Self.idleTimeout, execute: work)
     }
 }
 
 /// 照 Tendedero 网站的 Web Audio 做法合成的声音：同样的频率、长短、音量和滤波，算成 48kHz 单声道的采样
-///（放的时候做成一小段 WAV 交给 NSSound；录屏时同样的采样直接混进音轨）
+///（放的时候交给 SoundPlayer；录屏时同样的采样直接混进音轨）
 enum SynthesizedSound {
     static let sampleRate = 48_000.0   // 和浏览器里 Web Audio 默认的一样
 
@@ -178,18 +272,5 @@ enum SynthesizedSound {
         var mix = Mix(samples: [Float](repeating: 0, count: Int(length * sampleRate)))
         build(&mix)
         return mix.samples
-    }
-
-    /// 单声道 16 位 WAV
-    static func wav(_ samples: [Float]) -> Data {
-        var data = Data()
-        func append<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        let rate = UInt32(sampleRate)
-        data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + samples.count * 2))
-        data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
-        append(rate); append(rate * 2); append(UInt16(2)); append(UInt16(16))
-        data.append(contentsOf: Array("data".utf8)); append(UInt32(samples.count * 2))
-        for sample in samples { append(Int16(max(-1, min(1, sample)) * Float(Int16.max))) }
-        return data
     }
 }
