@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="128" alt="Velos 图标">
+  <img src="docs/images/velos.svg" width="100%" alt="Velos：同一片湖从清晨到夜里，每种光截一张，挂到屏幕顶上的绳子上">
 </p>
-
-<h1 align="center">Velos</h1>
 
 <p align="center">把屏幕上的内容截下来，马上就能用。</p>
 
@@ -12,39 +10,37 @@
   <a href="docs/更新说明.md">更新说明</a>
 </p>
 
-<p align="center">
-  <img src="docs/images/screenshot-annotate.png" width="720" alt="框选一个窗口，在原位画上箭头、方框、文字和序号">
-</p>
-
 Velos 是 Mac 菜单栏里的截图工具，能截图标注、截长图、录屏、翻译屏幕上的文字。用 Swift 写成，下载约 4 MB，默认不联网。
 
 ## 功能
 
 ### 截图 <kbd>⌥ A</kbd>
 
+<img src="docs/images/annotate.avif" width="100%" alt="选中地图窗口，直接在上面圈出山顶，写上「傍晚在这儿看日落」">
+
 框选一块，或者单击选中整个窗口，直接在原位标注：方框、箭头、画笔、文字、序号、马赛克。完成后自动复制，也可以保存成文件，或钉在屏幕上对照着看。
 
 ### 晾衣绳 <kbd>⌥ F</kbd>
 
-<img src="docs/images/clothesline.png" width="720" alt="几张截图用夹子挂在屏幕顶上的绳子上">
+<img src="docs/images/clothesline.avif" width="100%" alt="几张截图用夹子挂在屏幕顶上的绳子上，把刚圈好的地图拖进聊天窗口">
 
 刚截的图会挂在屏幕顶上的一根绳子上。单击复制，按住空格预览，拖进聊天窗口或文档就发过去，用完就从绳上拿走。平时绳子收起来，按住 <kbd>⌥</kbd> 把鼠标推到屏幕最上面就会放下来，按不惯 <kbd>⌥</kbd> 可以在设置里换一个键。
 
 ### 长截图
 
-<img src="docs/images/long-capture.png" width="560" alt="长截图：左边是选区，右边是拼好的长图">
+<img src="docs/images/long-capture.avif" width="100%" alt="往下滚着读《桃花源记》，右边是边滚边拼好的整篇长图">
 
 框选后点工具栏上的剪刀，照常滚动页面，Velos 边滚边拼。也可以点「自动滚动」，让它自己慢慢滚到底。
 
 ### 录屏 <kbd>⌥ S</kbd>
 
-<img src="docs/images/recording-controls.png" width="560" alt="录屏：选区外有红框，下方是计时、暂停和停止">
+<img src="docs/images/recording.svg" width="100%" alt="红框里正在录一场日落，下方是计时、暂停和停止">
 
 录一块区域或整个屏幕，可以带上系统声音和麦克风，能暂停，录完可以导出 GIF。红框和控制条不会录进视频。
 
 ### 截屏翻译 <kbd>⌥ D</kbd>
 
-<img src="docs/images/translate.png" width="420" alt="截屏翻译：上面是识别出的英文，下面是中文译文">
+<img src="docs/images/translate.avif" width="100%" alt="夜里读一首英文诗，旁边的窗口里是识别出的原文和中文译文">
 
 框选文字，松开鼠标就出译文。识别和翻译默认都在本机完成，不用注册，也不花钱。想用别的翻译，可以在设置里填自己的 Key，支持腾讯、火山、百度、有道、DeepL、微软、Claude 和兼容 OpenAI 的大模型。
 
