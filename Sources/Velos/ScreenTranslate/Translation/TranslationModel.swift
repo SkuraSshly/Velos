@@ -304,7 +304,7 @@ final class TranslationModel: ObservableObject {
             }
             let response = try await session.translate(text)
             guard request == self.request else { return }   // 翻译期间换了原文、语言或引擎：等那一次
-            translation = LanguageRules.normalizedChinese(response.targetText, target: targetLanguage)
+            translation = LanguageRules.normalizedChinese(LanguageRules.keepingLineBreaks(of: text, in: response.targetText), target: targetLanguage)
             status = .done
             Log.capture.notice("截屏翻译：Apple 翻译完成，耗时 \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)，\(self.sourceLanguage.rawValue, privacy: .public) → \(self.targetLanguage.rawValue, privacy: .public)")
         } catch is CancellationError {

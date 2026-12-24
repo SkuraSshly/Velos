@@ -56,6 +56,28 @@ import VelosOCRKit
         #expect(LanguageRules.normalizedChinese("简体中文", target: .traditionalChinese) == "簡體中文")
     }
 
+    @Test func 中文标点后面不留空格() {
+        func tidy(_ text: String) -> String { LanguageRules.normalizedChinese(text, target: .simplifiedChinese) }
+        // 左边都是 Apple 翻译的原话
+        #expect(tidy("你好。 你好吗？ 我很好！ “真的吗？” 她问道。 是的：它有效；相信我。") == "你好。你好吗？我很好！“真的吗？”她问道。是的：它有效；相信我。")
+        #expect(tidy("打开“设置”。 然后选择“通用”。 2.0版本已推出。 访问apple.com。 完成。") == "打开“设置”。然后选择“通用”。2.0版本已推出。访问apple.com。完成。")
+        // 英文自己的空格、译成别的语言时都不动
+        #expect(tidy("书名是 The Users’ Guide，作者 J. Smith") == "书名是 The Users’ Guide，作者 J. Smith")
+        #expect(LanguageRules.normalizedChinese("“真的吗？” 她问道。", target: .english) == "“真的吗？” 她问道。")
+    }
+
+    @Test func 译文按原文的换行排() {
+        // 右边都是 Apple 翻译的原话：每个换行都成了空行
+        func keep(_ source: String, _ translated: String) -> String { LanguageRules.keepingLineBreaks(of: source, in: translated) }
+        #expect(keep("Buy milk\nCall mom\nWalk the dog", "买牛奶\n\n给妈妈打电话\n\n遛狗") == "买牛奶\n给妈妈打电话\n遛狗")
+        #expect(keep("买牛奶\n给妈妈打电话\n遛狗", "Buy milk\n\nCall mom.\n\nWalk the dog") == "Buy milk\nCall mom.\nWalk the dog")
+        #expect(keep("First line\nSecond line\n\nNew paragraph here.\nAnother line.", "第一行\n\n第二行\n\n新段落在这里。\n\n另一条线。")
+                == "第一行\n第二行\n\n新段落在这里。\n另一条线。")
+        #expect(keep("One line", "一行") == "一行")
+        // 行数对不上：不猜，原样留着
+        #expect(keep("a\nb\nc", "甲\n\n乙") == "甲\n\n乙")
+    }
+
     @Test func Apple翻译支持的语言列表() {
         #expect(LanguageRules.appleSupported.count == 20)
         #expect(LanguageRules.appleSupported.allSatisfy { $0.localeLanguage.languageCode != nil })

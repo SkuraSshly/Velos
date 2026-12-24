@@ -62,7 +62,7 @@ final class AppleTranslator {
                         throw error
                     }
                 }
-                done.append(LanguageRules.normalizedChinese(translated, target: target))
+                done.append(LanguageRules.normalizedChinese(LanguageRules.keepingLineBreaks(of: paragraph, in: translated), target: target))
                 if done.count < paragraphs.count { onProgress(done.joined(separator: "\n\n")) }
             }
         } catch {
