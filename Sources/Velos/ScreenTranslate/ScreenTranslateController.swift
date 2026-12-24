@@ -11,14 +11,10 @@ import VelosOCRKit
 final class ScreenTranslateController {
     static let shared = ScreenTranslateController()
 
-    /// 正在识别的任务（新的截屏翻译开始时取消上一个）
-    private var task: Task<Void, Never>?
     /// 没钉住的结果窗口（同一时间只有一个；新的截屏翻译会替换它）
     private var preview: TranslationWindow?
     /// 钉住的结果窗口（可以有多个，新的截屏翻译不影响它们）
     private var pinned: [TranslationWindow] = []
-    /// 正在识别的那个窗口（它被关掉时停止识别）
-    private weak var recognizingWindow: TranslationWindow?
 
     private init() {}
 
@@ -99,7 +95,6 @@ final class ScreenTranslateController {
     /// 识别不到文字时窗口里显示「未识别到文字」，1.5 秒后自己关闭。
     /// - Parameter focus: 结果窗口关掉后把焦点还给谁（截屏翻译开始前正在用的 App）
     func recognize(_ crop: FrozenDisplay.Crop, returningFocusTo focus: FrontmostAppGuard? = nil) {
-        task?.cancel()
         preview?.close(returnsFocus: false)   // 新窗口马上接过焦点，不用先还回去
         let started = ContinuousClock.now
         let pointSize = CGSize(width: CGFloat(crop.image.width) / crop.scale, height: CGFloat(crop.image.height) / crop.scale)
@@ -111,7 +106,6 @@ final class ScreenTranslateController {
             guard let self, let window else { return }
             if self.preview === window { self.preview = nil }
             self.pinned.removeAll { $0 === window }
-            if self.recognizingWindow === window { self.task?.cancel() }   // 识别中就关了窗口：不用再识别
         }
         window.onPinChange = { [weak self, weak window] isPinned in
             guard let self, let window else { return }
@@ -125,8 +119,7 @@ final class ScreenTranslateController {
                 self.preview = window
             }
         }
-        if model.isPinned { pinned.append(window) } else { preview = window }
-        recognizingWindow = window
+        preview = window
         window.show()
         Log.capture.notice("截屏翻译：结果窗口已出现，耗时 \((ContinuousClock.now - started).formatted(.units(allowed: [.milliseconds])), privacy: .public)")
 
@@ -135,7 +128,7 @@ final class ScreenTranslateController {
             try? await Task.sleep(for: .seconds(2))
             if !Task.isCancelled, model.isRecognizing { model.markSlowRecognition() }
         }
-        task = Task { @MainActor [weak window] in
+        window.recognition = Task { @MainActor [weak window] in
             defer { slowNotice.cancel() }
             do {
                 let result = try await OCRClient.shared.recognize(crop.image, pointSize: pointSize, options: TextRecognizer.Options())
@@ -171,6 +164,6 @@ final class ScreenTranslateController {
         pinned.forEach { $0.close(reason: "自测") }
     }
     /// 等识别结束（自测用）
-    func debugWait() async { await task?.value }
+    func debugWait() async { await debugPreview?.recognition?.value }
     #endif
 }

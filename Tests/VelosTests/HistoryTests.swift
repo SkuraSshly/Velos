@@ -59,6 +59,104 @@ import VelosOCRKit
         #expect(try FileManager.default.contentsOfDirectory(atPath: output.path).count == 30)
     }
 
+    /// 复制到一块单独的剪贴板，不碰用户的
+    private func copying(to board: NSPasteboard) -> OutputOptions {
+        OutputOptions(copyToClipboard: true, saveToFile: false, showThumbnail: false, format: .png,
+                      directory: FileManager.default.temporaryDirectory, pasteboard: board, recordsHistory: false)
+    }
+
+    /// 排着队的都做完，它们通知主线程的也都送到了
+    private func settle() async {
+        ScreenshotOutput.encoding.sync {}
+        ScreenshotOutput.saving.sync {}
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
+    @Test func 连着截两张_剪贴板里马上就是后一张_先截的不会再盖回来() async throws {
+        let board = NSPasteboard(name: .init("local.velos.tests.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        func width() -> Int? { board.data(forType: .png).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide }
+        ScreenshotOutput.deliver(picture(1, width: 2400, height: 6000), scale: 2, sourceRect: .zero, shutter: false, options: copying(to: board))
+        ScreenshotOutput.deliver(picture(2), scale: 2, sourceRect: .zero, shutter: false, options: copying(to: board))
+        #expect(width() == 400)   // 还在后台压缩就粘贴：等它好了，给的就是这一张
+        await settle()
+        #expect(width() == 400)
+    }
+
+    @Test func 存文件的硬盘很慢_粘贴不用跟着等() {
+        let board = NSPasteboard(name: .init("local.velos.tests.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        ScreenshotOutput.saving.suspend()
+        defer { ScreenshotOutput.saving.resume() }
+        ScreenshotOutput.deliver(picture(1), scale: 2, sourceRect: .zero, shutter: false, options: copying(to: board))
+        #expect(board.data(forType: .png) != nil)
+    }
+
+    @Test func 截完马上复制别的_不会被截图盖掉() async throws {
+        let board = NSPasteboard(name: .init("local.velos.tests.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        ScreenshotOutput.deliver(picture(1, width: 2400, height: 6000), scale: 2, sourceRect: .zero, shutter: false, options: copying(to: board))
+        board.clearContents()
+        board.setString("后来复制的字", forType: .string)
+        await settle()
+        #expect(board.string(forType: .string) == "后来复制的字")
+    }
+
+    @Test func 挂上时说得出是哪一刻截的那张() async throws {
+        ScreenshotHistory.debugDirectory = try folder()
+        await settle()   // 前面的测试发的通知先送完
+        var arrivals: [ScreenshotHistory.Arrival?] = []
+        let observer = NotificationCenter.default.addObserver(forName: ScreenshotHistory.didChange, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated { arrivals.append(note.userInfo?[ScreenshotHistory.arrivalKey] as? ScreenshotHistory.Arrival) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let start = Date(), dates = (0..<3).map { start.addingTimeInterval(Double($0)) }
+        try hang(picture(1), date: dates[0])
+        try hang(picture(2), date: dates[1])
+        try hang(picture(1), date: dates[2])   // 同一张又截了一次：挪到最新，飞过去的也是它
+        ScreenshotHistory.shared.setPinned(ScreenshotHistory.entries(), true)   // 不是刚截的：没有要飞的
+        await settle()
+        #expect(arrivals.map { $0?.date } == dates + [nil])
+        let entries = ScreenshotHistory.entries()
+        #expect(arrivals[1...2].map { $0?.name } == entries.reversed().map(\.url.lastPathComponent))
+    }
+
+    @Test func 预览里改过的图_放在后台存_马上复制也是改过的() async throws {
+        ScreenshotHistory.debugDirectory = try folder()
+        try hang(picture(1))
+        let entry = try #require(ScreenshotHistory.entries().first), history = ScreenshotHistory.shared
+        let before = try Data(contentsOf: entry.thumbnailURL)
+        let edited = try folder().appendingPathComponent("改过.png")
+        let png = try #require(ImageEncoder.encode(picture(2), format: .png, scale: 1))
+        ScreenshotOutput.encoding.suspend()
+        history.replace(entry, withContentsOf: edited)
+        let written = Result { try png.write(to: edited) }   // 这时才有文件：主线程上要是自己去读，就什么都读不到
+        ScreenshotOutput.encoding.resume()
+        try written.get()
+        #expect(history.image(for: entry).flatMap(ScreenshotHistory.pixelHash) == ScreenshotHistory.pixelHash(picture(2)))
+        await settle()
+        let stored = try #require(NSImage(contentsOf: entry.url)?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        #expect(ScreenshotHistory.pixelHash(stored) == ScreenshotHistory.pixelHash(picture(2)))
+        #expect(try Data(contentsOf: entry.thumbnailURL) != before)
+        // 指纹也换了：再截到原来那张是新的一张，不会当成同一张
+        try hang(picture(1))
+        #expect(ScreenshotHistory.entries().count == 2)
+    }
+
+    @Test func 预览里改完马上取下_不会自己挂回来() async throws {
+        ScreenshotHistory.debugDirectory = try folder()
+        try hang(picture(1))
+        let entry = try #require(ScreenshotHistory.entries().first)
+        let edited = try folder().appendingPathComponent("改过.png")
+        try #require(ImageEncoder.encode(picture(2), format: .png, scale: 1)).write(to: edited)
+        ScreenshotOutput.encoding.suspend()
+        ScreenshotHistory.shared.replace(entry, withContentsOf: edited)
+        try? FileManager.default.removeItem(at: entry.url)
+        ScreenshotOutput.encoding.resume()
+        await settle()
+        #expect(ScreenshotHistory.entries().isEmpty)
+    }
+
     @Test func 取消钉住很旧的图_不会消失_挪到最新() throws {
         ScreenshotHistory.debugDirectory = try folder()
         let start = Date().addingTimeInterval(-10_000)
@@ -172,6 +270,73 @@ import VelosOCRKit
         #expect(model.engine == .baidu)
         #expect(model.translation == EngineID.baidu.rawValue)
         #expect(model.status == .done)
+    }
+
+    private func window(_ text: String = "hello world, this is a test") -> TranslationWindow {
+        _ = NSApplication.shared
+        let result = OCRResult(text: text, language: .english, confidence: 1, lines: [])
+        return TranslationWindow(model: TranslationModel(result: result, recognitionTime: .zero), near: CGRect(x: 100, y: 100, width: 200, height: 100))
+    }
+
+    @Test(arguments: [EngineID.apple, .deepl]) func 关了窗口_迟到的译文不动剪贴板(engine: EngineID) async throws {
+        let board = NSPasteboard(name: .init("local.velos.tests.\(UUID().uuidString)"))
+        let oldBoard = Clipboard.target, oldAuto = Preferences.shared.translateAutoCopy
+        Clipboard.target = board
+        Preferences.shared.translateAutoCopy = true
+        let returned = Mutex(false)
+        @Sendable func late() async -> String {
+            try? await Task.sleep(for: .milliseconds(100))
+            returned.withLock { $0 = true }
+            return "迟到的译文"
+        }
+        EngineID.debugOnline = { _, _ in await late() }
+        TranslationModel.debugTranslator = { _, _, _ in await late() }
+        defer {
+            EngineID.debugOnline = nil
+            TranslationModel.debugTranslator = nil
+            Preferences.shared.translateAutoCopy = oldAuto
+            Clipboard.target = oldBoard
+            board.releaseGlobally()
+        }
+        let window = window()
+        window.model.use(engine)
+        try await Task.sleep(for: .milliseconds(20))
+        window.close(reason: "测试", returnsFocus: false)
+        board.clearContents()
+        board.setString("关窗后复制的字", forType: .string)
+        for _ in 0..<250 where !returned.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(board.string(forType: .string) == "关窗后复制的字")
+    }
+
+    @Test func 关窗只停自己的识别_钉住的不受影响() {
+        let pinned = window(), new = window()
+        for window in [pinned, new] { window.recognition = Task { try? await Task.sleep(for: .seconds(60)) } }
+        new.close(reason: "测试", returnsFocus: false)
+        #expect(new.recognition?.isCancelled == true && pinned.recognition?.isCancelled == false)
+        pinned.close(reason: "测试", returnsFocus: false)
+        #expect(pinned.recognition?.isCancelled == true)
+    }
+
+    @Test func Key没存进钥匙串_说出来_不当作存好了() throws {
+        defer {
+            EngineKeychain.debugStatus = nil
+            EngineKeychain.forgetCached()
+        }
+        let settings = EngineSettingsModel(), engine = EngineID.deepl, field = try #require(engine.fields.first).key
+        EngineKeychain.debugStatus = errSecSuccess
+        settings.binding(engine, field).wrappedValue = "旧的 "
+        #expect(engine.credential(field) == "旧的" && settings.result(engine) == nil)
+        EngineKeychain.debugStatus = errSecAuthFailed
+        settings.binding(engine, field).wrappedValue = "新的"
+        #expect(engine.credential(field) == "旧的")
+        #expect(settings.result(engine)?.contains("没能存进钥匙串") == true)
+        settings.clear(engine, field)
+        #expect(engine.isFilled(field))
+        #expect(settings.result(engine)?.contains("没能清除") == true)
+        EngineKeychain.debugStatus = errSecSuccess
+        settings.clear(engine, field)
+        #expect(!engine.isFilled(field) && settings.result(engine) == nil)
     }
 
     @Test func 指定的识别语言会传给识别服务() throws {

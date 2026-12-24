@@ -3,7 +3,7 @@ import CoreGraphics
 import VideoToolbox
 
 /// 把录屏视频转成 GIF：顺序解码视频（每帧只解码一次），按固定的帧率取帧、缩放，交给流式 GIF 编码器边转边写。
-/// 在后台线程运行，不阻塞界面；可以随时取消（取消后不留下半成品文件）。
+/// 在后台线程运行，不阻塞界面；可以随时取消。
 enum GIFExporter {
     /// 每秒几帧：够看清操作，文件又不会太大
     private static let fps = 15
@@ -55,9 +55,10 @@ enum GIFExporter {
         guard reader.startReading() else { throw reader.error ?? ExportError.decodeFailed }
         defer { reader.cancelReading() }
 
-        // 先写到同一文件夹下的隐藏临时文件，完成后再改名，中途取消或失败不留半成品
+        // 先写到临时文件夹，完成后再挪过去：取消、失败、甚至中途退出，录屏文件夹里都不会有半成品（临时文件夹启动时会清）
         let output = outputURL(for: video)
-        let temporary = output.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).gif.partial")
+        let temporary = CapturedImage.sharingDirectory.appendingPathComponent("\(UUID().uuidString).gif")
+        try FileManager.default.createDirectory(at: CapturedImage.sharingDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temporary) }
 
         let encoder = try GIFEncoder(url: temporary, width: width, height: height)

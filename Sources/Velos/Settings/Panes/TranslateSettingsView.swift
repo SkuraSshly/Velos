@@ -105,12 +105,18 @@ final class EngineSettingsModel: ObservableObject {
             get: { [weak self] in
                 self?.values[key] ?? (EngineOptions.isOption(field) ? engine.credential(field) : "")
             },
-            set: { [weak self] value in
-                self?.values[key] = value
-                engine.setCredential(value, for: field)
-                self?.testResults[engine] = nil
-            }
+            set: { [weak self] in self?.save($0, engine, field) }
         )
+    }
+
+    private func save(_ value: String, _ engine: EngineID, _ field: String) {
+        values["\(engine.rawValue).\(field)"] = value
+        do {
+            try engine.setCredential(value, for: field)
+            testResults[engine] = nil
+        } catch {
+            testResults[engine] = (false, "\(value.isEmpty ? "没能清除" : "没能存进钥匙串")：\(error.localizedDescription)")
+        }
     }
 
     /// 钥匙串里已经保存了、输入框里又没有新输入的字段：显示「已保存」提示和「清除」按钮
@@ -120,13 +126,9 @@ final class EngineSettingsModel: ObservableObject {
     }
 
     /// 清除钥匙串里保存的这个字段
-    func clear(_ engine: EngineID, _ field: String) {
-        values["\(engine.rawValue).\(field)"] = ""
-        engine.setCredential("", for: field)
-        testResults[engine] = nil
-    }
+    func clear(_ engine: EngineID, _ field: String) { save("", engine, field) }
 
-    /// 最近一次测试的结果
+    /// 最近一次测试的结果，或 Key 没存进去的原因
     func result(_ engine: EngineID) -> String? { testResults[engine].map { ($0.ok ? "✓ " : "⚠️ ") + $0.text } }
 
     /// 测试：把「Hello, world.」翻译成简体中文

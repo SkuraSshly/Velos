@@ -26,8 +26,17 @@ final class ScreenshotHistory {
     /// 最近截图变了（新存了一张、取下、清空）：晾衣绳收到后重新读一遍
     static let didChange = Notification.Name("VelosScreenshotHistoryDidChange")
 
-    nonisolated private static func postChange() {
-        DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
+    /// 刚挂上的是哪一刻截的、文件名是什么（放在 didChange 的 userInfo 里）：正往绳上飞的那张图据此找到自己的卡片
+    struct Arrival {
+        let date: Date
+        let name: String
+    }
+    nonisolated static let arrivalKey = "arrival"
+
+    nonisolated private static func postChange(_ arrival: Arrival? = nil) {
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: didChange, object: nil, userInfo: arrival.map { [arrivalKey: $0] })
+        }
     }
 
     struct Entry: Equatable {
@@ -70,7 +79,7 @@ final class ScreenshotHistory {
     /// 记下一张截图（在后台编码、写文件）。没开晾衣绳时什么都不做
     func record(_ image: CGImage, scale: CGFloat, date: Date = Date()) {
         guard Preferences.shared.historyEnabled else { return }
-        Task.detached(priority: .utility) {
+        ScreenshotOutput.saving.async {
             guard let png = ImageEncoder.encode(image, format: .png, scale: scale) else { return }
             Self.write(png: png, image: image, scale: scale, date: date)
         }
@@ -78,7 +87,8 @@ final class ScreenshotHistory {
 
     /// 后台：写入 PNG 和缩略图，删掉超出数量的旧截图。已经有编码好的 PNG 时直接用（截图输出流程里调用）
     nonisolated static func write(png: Data, image: CGImage, scale: CGFloat, date: Date) {
-        // 几张同时写：排队一张一张来，免得「同一张只挂一次」的记录写乱
+        // 费时的先在锁外算好：钉住、取消钉住在主线程上做，也要等这把锁
+        let hash = pixelHash(image), thumb = thumbnail(of: image)
         writeLock.lock()
         defer { writeLock.unlock() }
         let manager = FileManager.default
@@ -86,27 +96,24 @@ final class ScreenshotHistory {
             try manager.createDirectory(at: directory, withIntermediateDirectories: true)
             let name = freeName(date: date, scale: scale)
             // 同一张图（像素完全一样）已经挂着：不再挂一份，把原来那张挪到最新（移到绳子最右边）
-            let hash = pixelHash(image)
             var hashes = loadHashes()
             if let hash, let existing = hashes.first(where: { $0.value == hash })?.key,
                FileManager.default.fileExists(atPath: directory.appendingPathComponent(existing).path) {
                 if existing != name { renameEntry(existing, to: name, hashes: &hashes) }
                 saveHashes(hashes)
                 Log.capture.notice("最近截图：这张已经挂着，挪到最新")
-                postChange()
+                postChange(Arrival(date: date, name: name))
                 return
             }
             let url = directory.appendingPathComponent(name)
             try png.write(to: url, options: .atomic)
-            if let data = thumbnail(of: image) {
-                try data.write(to: thumbnailURL(for: url), options: .atomic)
-            }
+            try thumb?.write(to: thumbnailURL(for: url), options: .atomic)
             if let hash { hashes[name] = hash }
             prune()
             // 只留还在的文件的记录
             let names = Set((try? manager.contentsOfDirectory(atPath: directory.path)) ?? [])
             saveHashes(hashes.filter { names.contains($0.key) })
-            postChange()
+            postChange(Arrival(date: date, name: name))
         } catch {
             Log.capture.error("最近截图写入失败：\(error.localizedDescription, privacy: .public)")
         }
@@ -122,6 +129,7 @@ final class ScreenshotHistory {
 
     // MARK: - 同一张图只挂一次（移植自 Picline 的去重：按解码后的像素精确比较）
 
+    /// 后台在写、主线程上又钉住或取消钉住时，几份记录（指纹、钉住的）不会写乱
     nonisolated private static let writeLock = NSLock()
     nonisolated private static var hashesFile: URL { directory.appendingPathComponent("hashes.json") }
 
@@ -183,15 +191,6 @@ final class ScreenshotHistory {
         withUnsafeBytes(of: (width, height)) { hasher.update(bufferPointer: $0) }
         hasher.update(bufferPointer: UnsafeRawBufferPointer(start: data, count: width * height * 4))
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// 改过的图（快速查看里标记、旋转）换新的指纹
-    nonisolated static func updateHash(for name: String, image: CGImage) {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        var hashes = loadHashes()
-        hashes[name] = pixelHash(image)
-        saveHashes(hashes)
     }
 
     /// 没被占用的文件名：同一毫秒来了两张时往后挪 1 毫秒，不互相覆盖
@@ -301,9 +300,14 @@ final class ScreenshotHistory {
     /// 钉住的，按钉上的先后
     nonisolated static func pinnedOrder() -> [String] { pinnedNames() }
 
+    /// 这一张的 PNG。刚在快速查看里改过、还在后台压缩的，等它好了再给：拿到的一定是改过的
+    private func png(of entry: Entry) -> Data? {
+        edits[entry.url]?.wait() ?? (try? Data(contentsOf: entry.url))
+    }
+
     /// 解码出原图（钉图用）
     func image(for entry: Entry) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(entry.url as CFURL, nil) else { return nil }
+        guard let png = png(of: entry), let source = CGImageSourceCreateWithData(png as CFData, nil) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
@@ -315,8 +319,8 @@ final class ScreenshotHistory {
         #if DEBUG
         if ScreenshotOutput.dryRun { pasteboard = NSPasteboard(name: .init("local.velos.selftest")) }
         #endif
-        guard let data = try? Data(contentsOf: entry.url) else { return }
-        ClipboardWriter.write(png: data, to: pasteboard, onFirstRead: nil)
+        guard let png = png(of: entry) else { return }
+        ClipboardWriter.write(to: pasteboard) { png }
         Log.capture.notice("最近截图：已重新复制")
     }
 
@@ -343,7 +347,7 @@ final class ScreenshotHistory {
         let directory = Self.directory
         let name = SaveLocation.fileName(prefix: "晾衣绳上的截图", fileExtension: "", date: Date())
             .trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        Task.detached(priority: .utility) {
+        ScreenshotOutput.saving.async {
             let manager = FileManager.default
             guard manager.fileExists(atPath: directory.path) else { return }
             let renamed = directory.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
@@ -365,30 +369,48 @@ final class ScreenshotHistory {
     /// 清空（只给自测用：测试自己的临时文件夹）
     func clear() {
         let directory = Self.directory
-        Task.detached(priority: .utility) {
+        ScreenshotOutput.saving.async {
             try? FileManager.default.removeItem(at: directory)
             Self.postChange()
         }
         Log.capture.notice("最近截图：已清空")
     }
 
+    /// 快速查看里改过、还没写回去的图（键是绳上那张的 url）
+    private var edits: [URL: PendingPNG] = [:]
+
     /// 在快速查看里标记、旋转过：把改好的图写回这张截图，重新生成缩略图（晾衣绳上的卡片跟着换）
     func replace(_ entry: Entry, withContentsOf url: URL) {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let png = ImageEncoder.encode(image, format: .png, scale: entry.scale) else { return }
-        Task.detached(priority: .userInitiated) {
-            do {
-                try png.write(to: entry.url, options: .atomic)
-                if let data = Self.thumbnail(of: image) {
-                    try data.write(to: entry.thumbnailURL, options: .atomic)
-                }
-                Self.updateHash(for: entry.url.lastPathComponent, image: image)
-                Log.capture.notice("最近截图：快速查看里改过，已保存")
-                await MainActor.run { NotificationCenter.default.post(name: Self.didChange, object: entry.url) }
-            } catch {
-                Log.capture.error("最近截图：保存修改失败 \(error.localizedDescription, privacy: .public)")
+        let edited = PendingPNG()
+        edits[entry.url] = edited
+        ScreenshotOutput.encoding.async {
+            let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            let png = image.flatMap { ImageEncoder.encode($0, format: .png, scale: entry.scale) }
+            edited.fill(png)
+            if let image, let png { Self.overwrite(entry, png: png, image: image) }
+            DispatchQueue.main.async {
+                let history = ScreenshotHistory.shared
+                if history.edits[entry.url] === edited { history.edits[entry.url] = nil }   // 期间又改了一次的话，留给后一次
+                NotificationCenter.default.post(name: Self.didChange, object: entry.url)
             }
+        }
+    }
+
+    nonisolated private static func overwrite(_ entry: Entry, png: Data, image: CGImage) {
+        let hash = pixelHash(image), thumb = thumbnail(of: image)
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        // 刚改完就取下、拖走了：不写回去，不然它又自己挂了回来
+        guard FileManager.default.fileExists(atPath: entry.url.path) else { return }
+        do {
+            try png.write(to: entry.url, options: .atomic)
+            try thumb?.write(to: entry.thumbnailURL, options: .atomic)
+            var hashes = loadHashes()
+            hashes[entry.url.lastPathComponent] = hash
+            saveHashes(hashes)
+            Log.capture.notice("最近截图：快速查看里改过，已保存")
+        } catch {
+            Log.capture.error("最近截图：保存修改失败 \(error.localizedDescription, privacy: .public)")
         }
     }
 

@@ -137,6 +137,13 @@ final class TranslationModel: ObservableObject {
         }
     }
 
+    /// 窗口关了：还没回来的译文作废（不然「译完自动复制」会盖掉之后复制的东西），在线的请求也停下，不白花额度
+    func stop() {
+        request += 1
+        debounce?.cancel()
+        onlineTask?.cancel()
+    }
+
     /// 立即翻译（换语言、⌘R 重新翻译时）
     func translate() {
         debounce?.cancel()
@@ -292,6 +299,7 @@ final class TranslationModel: ObservableObject {
             if status == .needsDownload {
                 // 先让系统完成下载（弹出提示；用户拒绝时会抛出错误）
                 try await session.prepareTranslation()
+                guard request == self.request else { return }
                 status = .translating
             }
             let response = try await session.translate(text)

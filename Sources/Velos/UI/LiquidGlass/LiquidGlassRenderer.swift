@@ -113,9 +113,9 @@ final class LiquidGlassRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        var uniforms = uniforms
         encoder.setRenderPipelineState(pipeline)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<LiquidGlassUniforms>.stride, index: 0)
+        // 放进数组再传：着色器要的长度含末尾补齐的空位，单独一个结构体没有那几个字节，会读到别人的内存
+        encoder.setFragmentBytes([uniforms], length: MemoryLayout<LiquidGlassUniforms>.stride, index: 0)
         encoder.setFragmentTexture(back ?? blank, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()

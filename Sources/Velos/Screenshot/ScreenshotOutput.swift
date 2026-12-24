@@ -1,12 +1,13 @@
 import AppKit
 
 /// 截图完成后的输出选项（默认取自设置；自测时可以传入单独的选项，不改动用户设置）
-struct OutputOptions {
+struct OutputOptions: @unchecked Sendable {
     var copyToClipboard: Bool
     var saveToFile: Bool
     var showThumbnail: Bool
     var format: ImageFormat
     var directory: URL
+    /// 只在主线程上用（所以上面敢标 Sendable）
     var pasteboard: NSPasteboard
     /// 记进「最近截图」
     var recordsHistory: Bool
@@ -37,6 +38,11 @@ struct OutputOptions {
 /// - 剪贴板始终放 PNG（无损），格式设置只影响保存的文件
 @MainActor
 enum ScreenshotOutput {
+    /// 后台排两队，各自一张做完再做下一张：先截的先好，也只有一张在占着压缩用的内存。
+    /// 压缩单独一队：存文件、挂上绳那一队碰上网络硬盘、睡着的移动硬盘会很慢，等着粘贴的不能跟着等
+    nonisolated static let encoding = DispatchQueue(label: "local.velos.encoding", qos: .userInitiated, autoreleaseFrequency: .workItem)
+    nonisolated static let saving = DispatchQueue(label: "local.velos.saving", qos: .userInitiated, autoreleaseFrequency: .workItem)
+
     #if DEBUG
     /// 自测用：固定输出选项（复制 + 缩略图、不自动保存、PNG），写入私有剪贴板，不受也不影响用户设置
     static var dryRun = false
@@ -78,7 +84,7 @@ enum ScreenshotOutput {
         // 否则缩略图先出现（不等编码），手感更快
         if options.showThumbnail {
             if options.recordsHistory, ClotheslineController.shared.isEnabled {
-                ClotheslineController.shared.showNextCapture(near: sourceRect, image: image)
+                ClotheslineController.shared.showNextCapture(capture)
             } else {
                 ThumbnailManager.shared.show(capture)
             }
@@ -95,19 +101,22 @@ enum ScreenshotOutput {
             }
             : nil
 
+        // 剪贴板现在就占上，图在后台压缩好再填进去
+        let copied = options.copyToClipboard ? PendingPNG() : nil
+        if let copied {
+            encoding.async { copied.fill(ImageEncoder.encode(image, format: .png, scale: scale)) }
+            ClipboardWriter.write(to: options.pasteboard, onFirstRead: onPaste) { copied.wait() }
+        }
+
         // 文件名在主线程确定（与截图时间一致），编码和写文件放到后台
         let fileName = SaveLocation.fileName(prefix: "截图", fileExtension: options.format.fileExtension, date: capture.date)
         let date = capture.date
-        Task.detached(priority: .userInitiated) {
-            let result = encodeAndSave(image, scale: scale, fileName: fileName, options: options)
-            // 先放进剪贴板：截完马上就能粘贴，不用等写历史
-            await MainActor.run {
-                if options.copyToClipboard, let png = result.png {
-                    ClipboardWriter.write(png: png, to: options.pasteboard, onFirstRead: onPaste)
-                    Log.capture.notice("已复制到剪贴板（PNG，\(png.count / 1024) KB）")
-                }
+        saving.async {
+            let result = encodeAndSave(image, png: copied?.wait(), scale: scale, fileName: fileName, options: options)
+            DispatchQueue.main.async {
                 // 有了原生分辨率的无损 PNG，缩略图就不必再保留十几 MB 的未压缩图像
                 if let png = result.png {
+                    if options.copyToClipboard { Log.capture.notice("已复制到剪贴板（PNG，\(png.count / 1024) KB）") }
                     capture.adoptNativePNG(png)
                 }
                 if let url = result.fileURL {
@@ -121,7 +130,7 @@ enum ScreenshotOutput {
                 if let url = result.fileURL { ScreenshotHistory.noteSaved(url, image: image) }
                 ScreenshotHistory.write(png: png, image: image, scale: scale, date: date)
             }
-            if let error = result.error { await MainActor.run { showError(error) } }
+            if let error = result.error { DispatchQueue.main.async { showError(error) } }
         }
     }
 
@@ -136,10 +145,10 @@ enum ScreenshotOutput {
         options.recordsHistory = false   // 截图完成时已经记过了
         let scale = capture.scale
         let fileName = SaveLocation.fileName(prefix: "截图", fileExtension: options.format.fileExtension, date: capture.date)
-        Task.detached(priority: .userInitiated) {
+        saving.async {
             let result = encodeAndSave(image, scale: scale, fileName: fileName, options: options)
             if let url = result.fileURL { ScreenshotHistory.noteSaved(url, image: image) }
-            await MainActor.run {
+            DispatchQueue.main.async {
                 capture.isSaving = false
                 if let url = result.fileURL {
                     capture.fileURL = url
@@ -153,8 +162,6 @@ enum ScreenshotOutput {
         }
     }
 
-    nonisolated private static let saveLock = NSLock()
-
     private struct EncodeResult {
         /// 原生分辨率的无损 PNG（要复制，或保存的格式就是 PNG 时才有）
         var png: Data?
@@ -162,15 +169,13 @@ enum ScreenshotOutput {
         var error: String?
     }
 
-    /// 后台执行：编码 PNG（剪贴板）和设置的格式（文件），写入文件
-    nonisolated private static func encodeAndSave(_ image: CGImage, scale: CGFloat, fileName: String,
+    /// 在 saving 上执行：编码成设置的格式，写入文件
+    /// - Parameter png: 给剪贴板压缩好的那份。保存格式也是 PNG 时用同一份，不重复编码
+    nonisolated private static func encodeAndSave(_ image: CGImage, png: Data? = nil, scale: CGFloat, fileName: String,
                                                   options: OutputOptions) -> EncodeResult {
-        var result = EncodeResult()
-        // 保存格式也是 PNG 时和剪贴板用同一份，不重复编码
-        if options.copyToClipboard || (options.saveToFile && options.format == .png) {
-            result.png = ImageEncoder.encode(image, format: .png, scale: scale)
-            if result.png == nil, options.copyToClipboard { result.error = "PNG 编码失败，未能复制到剪贴板。" }
-        }
+        var result = EncodeResult(png: png)
+        if options.copyToClipboard, png == nil { result.error = "PNG 编码失败，未能复制到剪贴板。" }
+        if options.saveToFile, options.format == .png, png == nil { result.png = ImageEncoder.encode(image, format: .png, scale: scale) }
 
         if options.saveToFile {
             guard let data = options.format == .png ? result.png : ImageEncoder.encode(image, format: options.format, scale: scale) else {
@@ -179,12 +184,10 @@ enum ScreenshotOutput {
             }
             do {
                 try FileManager.default.createDirectory(at: options.directory, withIntermediateDirectories: true)
-                // 几张同时存时文件名一样（同一秒）：找空名字和写文件要一口气做完，不然会互相覆盖
-                result.fileURL = try saveLock.withLock {
-                    let url = SaveLocation.uniqueURL(in: options.directory, fileName: fileName)
-                    try data.write(to: url, options: .atomic)
-                    return url
-                }
+                // 同一秒截的几张文件名一样：都在 saving 上一张一张存，找到的空名字不会被别的抢先
+                let url = SaveLocation.uniqueURL(in: options.directory, fileName: fileName)
+                try data.write(to: url, options: .atomic)
+                result.fileURL = url
             } catch {
                 result.error = "无法保存到「\(options.directory.path)」：\(error.localizedDescription)"
             }

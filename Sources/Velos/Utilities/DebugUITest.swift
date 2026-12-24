@@ -851,8 +851,8 @@ enum DebugUITest {
 
         // 钥匙串：写入、读出、删除
         let saved = EngineID.youdao.fields.map { ($0.key, EngineID.youdao.credential($0.key)) }
-        EngineID.youdao.setCredential("test-app-key", for: "appKey")
-        EngineID.youdao.setCredential("test-secret", for: "appSecret")
+        try? EngineID.youdao.setCredential("test-app-key", for: "appKey")
+        try? EngineID.youdao.setCredential("test-secret", for: "appSecret")
         EngineKeychain.forgetCached()
         check("Key 保存在钥匙串里，读得回来", EngineID.youdao.credential("appKey") == "test-app-key" && EngineID.youdao.hasCredentials)
 
@@ -908,7 +908,7 @@ enum DebugUITest {
 
         // 恢复
         prefs.defaultEngine = savedDefault
-        for (key, value) in saved { EngineID.youdao.setCredential(value, for: key) }
+        for (key, value) in saved { try? EngineID.youdao.setCredential(value, for: key) }
         EngineKeychain.forgetCached()
         check("自测写入的 Key 已从钥匙串删除", EngineID.youdao.credential("appKey") == saved.first { $0.0 == "appKey" }?.1)
     }

@@ -55,8 +55,8 @@ struct PixelGrid {
 @MainActor
 final class AnnotationRenderer {
     let base: BaseImage
-    /// 马赛克 / 模糊的处理结果缓存（区域不变就不重复计算）
-    private var patchCache: [UUID: (rect: CGRect, image: CGImage)] = [:]
+    /// 马赛克 / 模糊的处理结果缓存：区域和强度都没变就不重复计算
+    private var patchCache: [UUID: (rect: CGRect, size: CGFloat, image: CGImage)] = [:]
     /// Core Image（GPU）只在用到模糊时创建，随这次截图一起释放，空闲时不占 GPU 资源
     private lazy var ciContext = CIContext(options: [.cacheIntermediates: false])
 
@@ -178,11 +178,6 @@ final class AnnotationRenderer {
         }
     }
 
-    /// 拖拽过程中的马赛克 / 模糊不进缓存（区域一直在变）
-    func clearPatch(for id: UUID) {
-        patchCache[id] = nil
-    }
-
     // MARK: - 形状
 
     private func drawArrow(from: CGPoint, to: CGPoint, width: CGFloat, color: CGColor, in ctx: CGContext) {
@@ -265,9 +260,9 @@ final class AnnotationRenderer {
     // MARK: - 马赛克与模糊（基于底图的原始像素）
 
     private func patch(for annotation: Annotation, rect: CGRect, make: () -> CGImage?) -> CGImage? {
-        if let cached = patchCache[annotation.id], cached.rect == rect { return cached.image }
+        if let cached = patchCache[annotation.id], cached.rect == rect, cached.size == annotation.size { return cached.image }
         guard let image = make() else { return nil }
-        patchCache[annotation.id] = (rect, image)
+        patchCache[annotation.id] = (rect, annotation.size, image)
         return image
     }
 

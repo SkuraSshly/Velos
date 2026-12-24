@@ -239,9 +239,9 @@ struct PeggedView: View {
         .rotationEffect(.degrees(swing + item.tilt), anchor: .top)
         .offset(y: arrived ? 0 : -46)
         // 截图还在飞过来：先藏着，飞到了直接出现（飞过来的那张和它一模一样，正好盖在上面，再在上面淡掉）
-        .opacity(arrived && model.flyingID != item.id ? 1 : 0)
-        .transaction { if model.flyingID == item.id { $0.animation = nil } }
-        .onChange(of: model.flyingID == item.id) { was, now in if was && !now { land() } }
+        .opacity(arrived && !isFlying ? 1 : 0)
+        .transaction { if isFlying { $0.animation = nil } }
+        .onChange(of: isFlying) { was, now in if was && !now { land() } }
         .onAppear(perform: arrive)
         .onChange(of: model.gust) { _, _ in breeze() }
         .onChange(of: copied) { _, isCopied in if isCopied { nudge(3) } }
@@ -320,9 +320,11 @@ struct PeggedView: View {
             )
     }
 
+    private var isFlying: Bool { model.flyingIDs.contains(item.id) }
+
     private func arrive() {
         // 飞过来的那张：飞的过程中它先静止挂好，飞的图正好落在它上面（晃着的话落下时对不上）；落下后自己晃一下
-        if model.flyingID == item.id || Motion.isReduced {
+        if isFlying || Motion.isReduced {
             motion.swing = 0
             motion.arrived = true
             return
@@ -338,7 +340,7 @@ struct PeggedView: View {
     }
 
     private func breeze() {
-        guard model.flyingID != item.id else { return }   // 还在飞过来的那张不晃，落下时才对得上
+        guard !isFlying else { return }   // 还在飞过来的那张不晃，落下时才对得上
         let delay = Double.random(in: 0...0.35)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             guard model.revealed else { return }

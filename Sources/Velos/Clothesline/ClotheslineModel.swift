@@ -42,8 +42,8 @@ final class ClotheslineModel: ObservableObject {
     @Published var revealed = false
     /// 一阵风：绳子放下来时照片轻轻晃一下
     @Published private(set) var gust = 0
-    /// 正在从截图位置飞过来的那张：真卡片先藏着，飞到了再出现
-    @Published var flyingID: URL?
+    /// 正在从截图位置飞过来的（连着截时可能有几张）：真卡片先藏着，飞到了再出现
+    @Published var flyingIDs: Set<URL> = []
     /// 第一次使用：绳子自己放下来，写一句怎么用（这时的提示文字）
     @Published var coachingText: String?
 

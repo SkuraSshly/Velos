@@ -91,6 +91,31 @@ import Testing
         #expect(AnnotationRenderer.steady([]).isEmpty)
     }
 
+    @Test(arguments: [Annotation.Shape.mosaic(CGRect(x: 0, y: 0, width: 100, height: 100)), .blur(CGRect(x: 0, y: 0, width: 100, height: 100))])
+    func 马赛克和模糊_改了强度再撤销_画面也变回去(shape: Annotation.Shape) throws {
+        let stripes = try context(100, 100)
+        stripes.setFillColor(CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1))
+        for x in stride(from: 0, to: 100, by: 7) { stripes.fill(CGRect(x: x, y: 0, width: 3, height: 100)) }
+        let renderer = AnnotationRenderer(base: BaseImage(image: try #require(stripes.makeImage()), scale: 1, canvasHeight: 100))
+        let document = AnnotationDocument()
+        func shown() throws -> Data {
+            let image = try #require(renderer.composite(document.annotations, cropping: CGRect(x: 0, y: 0, width: 100, height: 100)))
+            return try #require(image.dataProvider?.data) as Data
+        }
+        var annotation = Annotation(shape: shape, color: black, size: 4)
+        document.add(annotation)
+        let weak = try shown()
+        document.recordUndo()
+        annotation.size = 30
+        document.replace(annotation)
+        let strong = try shown()
+        #expect(strong != weak)
+        #expect(document.undo())
+        #expect(try shown() == weak)
+        #expect(document.redo())
+        #expect(try shown() == strong)
+    }
+
     @Test func 差一点点的线拉直_斜的不动() throws {
         let blank = try #require(try context(400, 400).makeImage())
         let controller = AnnotationController(base: BaseImage(image: blank, scale: 1, canvasHeight: 400))

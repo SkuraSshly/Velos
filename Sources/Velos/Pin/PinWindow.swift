@@ -431,7 +431,7 @@ final class PinView: NSView {
 
     func copyToClipboard() {
         guard let png = capture.pngData() else { return }
-        ClipboardWriter.write(png: png, to: .general)
+        ClipboardWriter.write(to: .general) { png }
         showIndicator("已复制")
     }
 

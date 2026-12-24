@@ -80,11 +80,11 @@ enum EngineID: String, CaseIterable, Identifiable, Sendable {
         EngineOptions.isOption(key) ? EngineOptions.get("\(rawValue).\(key)") : EngineKeychain.get("\(rawValue).\(key)")
     }
 
-    func setCredential(_ value: String, for key: String) {
+    func setCredential(_ value: String, for key: String) throws {
         if EngineOptions.isOption(key) {
             EngineOptions.set(value, for: "\(rawValue).\(key)")
         } else {
-            EngineKeychain.set(value, for: "\(rawValue).\(key)")
+            try EngineKeychain.set(value, for: "\(rawValue).\(key)")
         }
     }
 

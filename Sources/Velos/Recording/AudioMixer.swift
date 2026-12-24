@@ -42,6 +42,8 @@ final class AudioMixer {
 
     /// 某一路落后超过这么多采样就按静音处理（0.5 秒）
     private let maxLag = Int64(sampleRate / 2)
+    /// 和上一段相差不超过这么多采样（2 毫秒）就算紧接着
+    private let maxSeam = Int64(sampleRate / 500)
     /// 每次至少攒够这么多采样再输出（约 21 毫秒）
     private let minChunk: Int64 = 1024
 
@@ -71,28 +73,27 @@ final class AudioMixer {
         guard activeSources.contains(source), let pcm = Self.pcmBuffer(from: sampleBuffer),
               let converted = convert(pcm, from: source), converted.frameLength > 0 else { return }
 
-        let frames = Int64(converted.frameLength)
-        var index = Int64((CMTimeGetSeconds(CMTimeSubtract(time, startTime)) * Self.sampleRate).rounded())
-        var offset: Int64 = 0
-        // 已经输出过的部分不能再改：丢掉落在已输出区间里的开头
-        if index < baseIndex {
-            offset = baseIndex - index
-            index = baseIndex
-        }
-        guard offset < frames else { return }
-        let count = frames - offset
+        let index = Int64((CMTimeGetSeconds(CMTimeSubtract(time, startTime)) * Self.sampleRate).rounded())
+        // 从哪里写起。紧接着上一段的就接着它写：时间要取整、声卡的钟和电脑的差一点点，照着时间放的话，
+        // 接缝处会空一个或叠一个采样，听起来是细小的「哒哒」声
+        var from = index
+        if let end = sourceEnd[source], abs(index - end) <= maxSeam { from = end }
+        from = max(from, baseIndex)   // 已经输出过的部分不能再改
+        let count = Int(index + Int64(converted.frameLength) - from)
+        guard count > 0 else { return }
 
-        padSilence(to: Int(index + count - baseIndex))
+        let start = Int(from - baseIndex)
+        padSilence(to: start + count)
         let mute = source == .microphone && isMicrophoneMuted
         if !mute, let channels = converted.floatChannelData {
-            let start = Int(index - baseIndex)
             let l = channels[0], r = channels[converted.format.channelCount > 1 ? 1 : 0]
-            for i in 0..<Int(count) {
-                left[start + i] += l[Int(offset) + i]
-                right[start + i] += r[Int(offset) + i]
+            let skipped = Int(from - index)   // 多出来的开头丢掉；是负数时少了几个，重复第一个补上
+            for i in 0..<count {
+                left[start + i] += l[max(0, skipped + i)]
+                right[start + i] += r[max(0, skipped + i)]
             }
         }
-        sourceEnd[source] = max(sourceEnd[source] ?? 0, index + count)
+        sourceEnd[source] = max(sourceEnd[source] ?? 0, from + Int64(count))
         flush(final: false)
     }
 
@@ -184,14 +185,21 @@ final class AudioMixer {
 
     /// CMSampleBuffer → AVAudioPCMBuffer（拷贝 PCM 数据）
     private static func pcmBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
-        guard let description = sampleBuffer.formatDescription else { return nil }
-        let format = AVAudioFormat(cmAudioFormatDescription: description)
+        guard let description = sampleBuffer.formatDescription, let format = audioFormat(description) else { return nil }
         let frames = AVAudioFrameCount(sampleBuffer.numSamples)
         guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return nil }
         buffer.frameLength = frames
         let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sampleBuffer, at: 0, frameCount: Int32(frames),
                                                                   into: buffer.mutableAudioBufferList)
         return status == noErr ? buffer : nil
+    }
+
+    /// 超过两个声道的声卡，声音里不写明每个声道是什么；系统做不出这样的格式，拿它去用会崩。按「第几个输入口」来
+    private static func audioFormat(_ description: CMAudioFormatDescription) -> AVAudioFormat? {
+        guard var stream = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee else { return nil }
+        guard stream.mChannelsPerFrame > channels else { return AVAudioFormat(cmAudioFormatDescription: description) }
+        let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | stream.mChannelsPerFrame)
+        return AVAudioFormat(streamDescription: &stream, channelLayout: layout)
     }
 
     /// 转换成 48kHz 立体声浮点；已经是这个格式就直接用
@@ -206,6 +214,8 @@ final class AudioMixer {
             guard let converter = AVAudioConverter(from: input, to: Self.mixFormat) else { return nil }
             if input.channelCount == 1 {
                 converter.channelMap = [0, 0]   // 单声道麦克风：左右声道都放同一路
+            } else if input.channelCount > Self.channels {
+                converter.channelMap = [0, 1]   // 多声道声卡：第 1、2 个输入口放左右声道；后面的口常是电脑自己的声音，不混进来
             }
             converters[source] = (input, converter)
         }

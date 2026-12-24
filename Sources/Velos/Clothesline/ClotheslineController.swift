@@ -86,11 +86,11 @@ final class ClotheslineController {
             }
             .store(in: &observers)
         historyObserver = NotificationCenter.default.addObserver(forName: ScreenshotHistory.didChange, object: nil, queue: .main) { note in
-            let changed = note.object as? URL
+            let changed = note.object as? URL, arrival = note.userInfo?[ScreenshotHistory.arrivalKey] as? ScreenshotHistory.Arrival
             MainActor.assumeIsolated {
                 // 某一张改过（快速查看里标记、旋转）：它的卡片换成新的缩略图
                 if let changed { ClotheslineController.shared.model.forget(changed) }
-                ClotheslineController.shared.historyChanged()
+                ClotheslineController.shared.historyChanged(arrival)
             }
         }
         updateMonitoring()
@@ -185,23 +185,19 @@ final class ClotheslineController {
     private var peekTimer: Timer?
 
     /// 截图完成：在后台写进「最近截图」，写好后绳子放下来，新的一张挂在最右边。
-    /// - Parameters:
-    ///   - rect: 截图的位置
-    ///   - image: 截下来的图：马上在原位「咔嚓」一下被拎起来，等绳子放下来后飞到它在绳上的位置
-    func showNextCapture(near rect: CGRect, image: CGImage) {
+    /// 截下来的图马上在原位「咔嚓」一下被拎起来，等绳子放下来后飞到它在绳上的位置
+    func showNextCapture(_ capture: CapturedImage) {
+        let rect = capture.sourceRect, date = capture.date
         pendingPeekScreen = NSScreen.screen(containing: CGPoint(x: rect.midX, y: rect.midY)) ?? Self.screenUnderPointer()
         // 挂上就「叮」：紧跟在截图的「咔嚓」后面（和 Tendedero 的网站一样）
         SoundEffects.play(.hang)
         // 减弱动态效果：不飞，新的一张直接出现在绳上
-        guard !Motion.isReduced, let flight = ClotheslineFlight(image: image, from: rect) else { return }
-        // 每一张截图排一个队：连着截好几张时，每张都有自己飞的那一下，不会互相顶掉
-        waitingFlights.append(flight)
+        guard !Motion.isReduced, let image = capture.image, let flight = ClotheslineFlight(image: image, from: rect) else { return }
+        waitingFlights[date] = flight
         flight.show()
         // 等了 4 秒还没写进去（例如写文件失败）：这一张原地淡掉
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak flight] in
-            guard let self, let flight, let index = self.waitingFlights.firstIndex(where: { $0 === flight }) else { return }
-            self.waitingFlights.remove(at: index)
-            flight.fadeAway()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            self?.waitingFlights.removeValue(forKey: date)?.fadeAway()
         }
     }
 
@@ -210,8 +206,8 @@ final class ClotheslineController {
     // 顺序（照 Tendedero 的网站）：截完，图原样停在原位 → 写进「最近截图」、绳子放下来，新卡片从一开始就藏着 →
     // 卡片一排好就飞过去（0.65 秒，边飞边长出玻璃框和夹子）→ 落到那里，真卡片出现、轻轻晃一下
 
-    /// 已经咔嚓拎起来、等着飞的截图（按截的先后）
-    private var waitingFlights: [ClotheslineFlight] = []
+    /// 已经咔嚓拎起来、等着飞的截图，按截的那一刻找：连着截好几张时，每张都飞到自己的卡片上
+    private var waitingFlights: [Date: ClotheslineFlight] = [:]
 
     /// 新卡片已经在绳上（藏着）：飞过去，落下后真卡片出现
     /// - Parameter attempts: 卡片还没排好（量不到位置）时再等一帧，最多等几次
@@ -225,14 +221,14 @@ final class ClotheslineController {
             }
             // 卡片没排出来（例如绳子已经收起）：原地淡掉
             flight.fadeAway()
-            if model.flyingID == id { model.flyingID = nil }
+            model.flyingIDs.remove(id)
             return
         }
         flight.show()
         // 飞的途中每一帧再量一次卡片的位置，卡片挪了就跟过去：落下时一定正好盖在它上面
         let tracker = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak flight] timer in
             MainActor.assumeIsolated {
-                guard let self, let flight, self.model.flyingID == id,
+                guard let self, let flight, self.model.flyingIDs.contains(id),
                       let entry = self.model.items.first(where: { $0.id == id })?.entry,
                       let now = self.cardFrame(of: entry) else { return timer.invalidate() }
                 flight.retarget(now)
@@ -242,8 +238,7 @@ final class ClotheslineController {
         flight.fly(to: target, tilt: item.tilt) { [weak self] in
             tracker.invalidate()
             // 真卡片出现（飞的这张在上面淡掉），落下的这张自己轻轻晃一下（见 PeggedView.land）
-            guard let self, self.model.flyingID == id else { return }
-            self.model.flyingID = nil
+            self?.model.flyingIDs.remove(id)
         }
     }
 
@@ -409,13 +404,13 @@ final class ClotheslineController {
         scrolled(event)
     }
 
-    private func historyChanged() {
-        // 有一张要飞过来：先把它在绳上的卡片藏起来，再读一遍、放下绳子（这样它从头到尾都不会先露一下）。
-        // 先截的先飞
-        let flight = waitingFlights.isEmpty ? nil : waitingFlights.removeFirst()
-        let flyingID = flight == nil ? nil : ScreenshotHistory.entries().first { !$0.pinned }?.url
+    /// - Parameter arrival: 刚挂上的那一张；只是钉住、取下、改过时没有
+    private func historyChanged(_ arrival: ScreenshotHistory.Arrival?) {
+        // 有一张要飞过来：先把它在绳上的卡片藏起来，再读一遍、放下绳子（这样它从头到尾都不会先露一下）
+        let flight = arrival.flatMap { waitingFlights.removeValue(forKey: $0.date) }
+        let flyingID = flight == nil ? nil : ScreenshotHistory.entries().first { $0.url.lastPathComponent == arrival?.name }?.url
         if let flyingID {
-            model.flyingID = flyingID
+            model.flyingIDs.insert(flyingID)
             model.scrollToNewest()   // 新的挂在最右边：正滑着看旧的时也回来接它
         }
         if isRevealed { model.reload() }

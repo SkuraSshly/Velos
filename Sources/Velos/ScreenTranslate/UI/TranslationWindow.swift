@@ -20,6 +20,8 @@ final class TranslationWindow: NSObject, NSWindowDelegate {
     var onPinChange: ((Bool) -> Void)?
     /// 关掉后把焦点还给谁
     var focusToReturn: FrontmostAppGuard?
+    /// 这个窗口的文字识别：窗口关了才停。钉住的窗口不受后面新开的影响
+    var recognition: Task<Void, Never>?
 
     let model: TranslationModel
     private let window: KeyablePanel
@@ -266,6 +268,8 @@ final class TranslationWindow: NSObject, NSWindowDelegate {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         changes = nil
+        recognition?.cancel()
+        model.stop()
         Speaker.shared.stop()
         window.orderOut(nil)
         window.contentViewController = nil

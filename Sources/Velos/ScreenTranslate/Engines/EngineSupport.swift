@@ -155,24 +155,40 @@ enum EngineKeychain {
         return status == errSecSuccess
     }
 
-    /// 写入；空字符串表示删除
-    static func set(_ value: String, for account: String) {
+    #if DEBUG
+    /// 单元测试用：不碰真的钥匙串，当作系统给了这个结果
+    nonisolated(unsafe) static var debugStatus: OSStatus?
+    #endif
+
+    /// 写入；空字符串表示删除。没写成（钥匙串锁着、用户点了「拒绝」等）就抛出系统给的原因，记住的内容不变
+    static func set(_ value: String, for account: String) throws {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let status = store(trimmed, for: account)
+        guard status == errSecSuccess else {
+            let reason = SecCopyErrorMessageString(status, nil) as String? ?? "错误 \(status)"
+            Log.capture.error("钥匙串没写成：\(reason, privacy: .public)（\(status)）")
+            throw EngineError.service(reason)
+        }
         cache.withLock { $0[account] = trimmed }
-        defer { noteChanged() }
-        if trimmed.isEmpty {
-            SecItemDelete(baseQuery(account) as CFDictionary)
-            return
+        noteChanged()
+    }
+
+    private static func store(_ value: String, for account: String) -> OSStatus {
+        #if DEBUG
+        if let debugStatus { return debugStatus }
+        #endif
+        if value.isEmpty {
+            let status = SecItemDelete(baseQuery(account) as CFDictionary)
+            return status == errSecItemNotFound ? errSecSuccess : status
         }
-        let data = Data(trimmed.utf8)
+        let data = Data(value.utf8)
         let status = SecItemUpdate(baseQuery(account) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecItemNotFound {
-            var add = baseQuery(account)
-            add[kSecValueData as String] = data
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-            add[kSecAttrLabel as String] = "Velos 翻译引擎 \(account)"
-            SecItemAdd(add as CFDictionary, nil)
-        }
+        guard status == errSecItemNotFound else { return status }
+        var add = baseQuery(account)
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecAttrLabel as String] = "Velos 翻译引擎 \(account)"
+        return SecItemAdd(add as CFDictionary, nil)
     }
 
     /// 在设置进程里改了 Key：告诉 Velos（它忘掉记住的旧 Key）
@@ -197,7 +213,7 @@ enum EngineOptions {
         if let value = AppIdentity.defaults.string(forKey: key(account)) { return value }
         guard EngineKeychain.exists(account), let value = EngineKeychain.read(account) else { return "" }
         AppIdentity.defaults.set(value, forKey: key(account))
-        EngineKeychain.set("", for: account)
+        try? EngineKeychain.set("", for: account)
         return value
     }
 
@@ -211,7 +227,7 @@ enum EngineOptions {
     static func set(_ value: String, for account: String) {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         AppIdentity.defaults.set(trimmed, forKey: key(account))
-        if EngineKeychain.exists(account) { EngineKeychain.set("", for: account) }
+        if EngineKeychain.exists(account) { try? EngineKeychain.set("", for: account) }
         EngineKeychain.noteChanged()
     }
 }

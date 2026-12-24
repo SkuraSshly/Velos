@@ -263,7 +263,6 @@ final class AnnotationController: NSObject, NSTextViewDelegate {
         lastStyleEdit = (selected.id, now)
         selected = changed
         document.replace(selected)
-        renderer.clearPatch(for: selected.id)
         applyStyleToTextView()
         redraw()
         onChange?()
@@ -285,7 +284,6 @@ final class AnnotationController: NSObject, NSTextViewDelegate {
     func deleteSelection() -> Bool {
         guard let selectedID, document.remove(id: selectedID) else { return false }
         self.selectedID = nil
-        renderer.clearPatch(for: selectedID)
         redraw()
         onChange?()
         return true
@@ -379,7 +377,6 @@ final class AnnotationController: NSObject, NSTextViewDelegate {
                 self.resizing = resizing
             }
             document.replace(changed)
-            renderer.clearPatch(for: changed.id)
             redraw()
             return
         }
@@ -406,7 +403,6 @@ final class AnnotationController: NSObject, NSTextViewDelegate {
             current.shape = .highlighter(points + [p])
         default:
             current = makeAnnotation(tool: tool, from: start, to: p, shift: shift, keepingID: current)
-            renderer.clearPatch(for: current.id)
         }
         inProgress = current
         redraw()
@@ -621,7 +617,6 @@ final class AnnotationController: NSObject, NSTextViewDelegate {
         lastStyleEdit = nil
         old.shape = .text(string, topLeft: topLeft)
         document.replace(old)
-        renderer.clearPatch(for: id)
     }
 
     #if DEBUG
