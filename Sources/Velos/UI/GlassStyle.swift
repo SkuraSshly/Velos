@@ -7,7 +7,7 @@ import AppKit
 
 // MARK: - 配色
 
-/// 全部颜色。设置窗口、翻译窗口（SwiftUI）里的同名颜色也取自这里（见 SettingsPane.swift 的 Color 扩展）
+/// 全部颜色。设置窗口、翻译窗口（SwiftUI）里的同名颜色也取自这里（见 GlassViews.swift 的 Color 扩展）
 enum Palette {
     /// 杏色：「完成」、选区、拉条、开着的开关
     static let accent = NSColor(srgbRed: 0.96, green: 0.58, blue: 0.36, alpha: 1)

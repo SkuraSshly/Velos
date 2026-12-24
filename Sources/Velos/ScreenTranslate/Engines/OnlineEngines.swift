@@ -22,9 +22,6 @@ enum EngineID: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// 大语言模型翻译（流式输出）
-    var isLLM: Bool { self == .openAI || self == .claude }
-
     /// 需要填写的字段（Key、ID 存在钥匙串里；地址、模型名、地域存在普通设置里，见 EngineOptions）
     struct Field: Sendable {
         let key: String
