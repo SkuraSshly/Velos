@@ -189,7 +189,7 @@ final class TranslationWindow: NSObject, NSWindowDelegate {
     private func installMonitors() {
         // 点击窗口外面（其他 App 或 Velos 的其他窗口）就关闭；正在显示下载提示时不关
         if let global = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.clickedOutside(reason: "点击了其他 App") }
+            MainActor.assumeIsolated { self?.clickedElsewhere(at: NSEvent.mouseLocation) }
         }) { monitors.append(global) }
         if let local = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown], handler: { [weak self] event in
             // 本地事件监听总在主线程回调。handleLocal 只会原样放行或吞掉事件，主线程闭包只回传「放不放行」，
@@ -198,6 +198,13 @@ final class TranslationWindow: NSObject, NSWindowDelegate {
             let passes = MainActor.assumeIsolated { self?.handleLocal(event) != nil || self == nil }
             return passes ? event : nil
         }) { monitors.append(local) }
+    }
+
+    /// 全局监听收到的点击不全是别的 App 的：点窗口最上面一条（藏着的标题栏，语言、图钉都在那里）时系统自己先处理，
+    /// 也会报到这里来。所以要看点在哪里，在窗口里面就不算点了外面
+    private func clickedElsewhere(at point: CGPoint) {
+        guard !window.frame.contains(point) else { return }
+        clickedOutside(reason: "点击了其他 App")
     }
 
     /// Velos 自己收到的事件：点别的窗口关闭；在结果窗口里按 Esc 关闭，编辑快捷键直接转给输入框（不靠主菜单）
@@ -292,6 +299,8 @@ final class TranslationWindow: NSObject, NSWindowDelegate {
         return handleLocal(event) == nil
     }
     func debugClickOutside() { clickedOutside(reason: "自测") }
+    /// 自测：假装全局监听收到了一次点击（屏幕坐标）
+    func debugClickElsewhere(at point: CGPoint) { clickedElsewhere(at: point) }
     func debugCopyBoth() { copy(model.sourceText + "\n\n" + model.translation, hint: "已复制原文和译文") }
     var debugCopyHUD: RecognitionHUD? { hud }
     var debugWindow: NSWindow { window }

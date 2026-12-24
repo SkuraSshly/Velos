@@ -278,6 +278,20 @@ import VelosOCRKit
         return TranslationWindow(model: TranslationModel(result: result, recognitionTime: .zero), near: CGRect(x: 100, y: 100, width: 200, height: 100))
     }
 
+    /// 点窗口最上面一条（藏着的标题栏）时，系统自己先处理，看着像点了别的 App：以前一点语言按钮窗口就没了
+    @Test func 点顶上的语言和图钉_窗口不会自己关掉() {
+        let window = window()
+        var closed = false
+        window.onClose = { closed = true }
+        let frame = window.frame
+        for x in stride(from: 5, to: frame.width, by: 40) {
+            for y in [2.0, 14, 27, 31] { window.debugClickElsewhere(at: CGPoint(x: frame.minX + x, y: frame.maxY - y)) }
+        }
+        #expect(!closed)
+        window.debugClickElsewhere(at: CGPoint(x: frame.midX, y: frame.maxY + 20))   // 真的点到外面：照样关
+        #expect(closed)
+    }
+
     @Test(arguments: [EngineID.apple, .deepl]) func 关了窗口_迟到的译文不动剪贴板(engine: EngineID) async throws {
         let board = NSPasteboard(name: .init("local.velos.tests.\(UUID().uuidString)"))
         let oldBoard = Clipboard.target, oldAuto = Preferences.shared.translateAutoCopy
