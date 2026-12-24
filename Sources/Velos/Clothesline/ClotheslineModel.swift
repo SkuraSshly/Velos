@@ -17,6 +17,8 @@ struct ClotheslineItem: Identifiable, Equatable {
 
     var id: URL { entry.url }
     var pinned: Bool { entry.pinned }
+    /// 卡片里照片那一块多大
+    var photoSize: CGSize { ClotheslineLayout.photoSize(for: thumb.size, floats: floats) }
 
     static func == (a: ClotheslineItem, b: ClotheslineItem) -> Bool {
         a.id == b.id && a.thumb === b.thumb && a.pinned == b.pinned
@@ -49,6 +51,9 @@ final class ClotheslineModel: ObservableObject {
 
     /// 滑了多远（点）：0 是最新的那头，越大看到的越早
     @Published private(set) var scroll: CGFloat = 0
+
+    /// 这几张马上要从绳上取下：趁它们还挂着，从现在的位置画它们掉下去（见 ClotheslineFall）
+    var onFall: (([ClotheslineItem]) -> Void)?
 
     /// 各张卡片的位置（窗口坐标，左上角为原点），由视图上报。面板只在鼠标在卡片上时接收点击，其余地方点击穿透
     var hitRects: [URL: CGRect] = [:]
@@ -232,12 +237,13 @@ final class ClotheslineModel: ObservableObject {
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 
-    /// 取下（点 ✕、拖到废纸篓、右键「取下」）：原图移到废纸篓
-    /// - Parameter sound: 取下、拖到程序坞的废纸篓上（现在是同一声，分开写是因为意思不同）
-    func remove(_ id: URL, sound: SoundEffects.Effect = .takeDown) {
+    /// 取下（点 ✕、按 Delete、右键「取下」、拖到废纸篓）：原图移到废纸篓
+    /// - Parameter intoTrash: 拖到程序坞的废纸篓上：图已经拿在手里放进去了，不再从绳上掉下来
+    func remove(_ id: URL, intoTrash: Bool = false) {
         let photos = targets(id)
         guard !photos.isEmpty else { return }
-        SoundEffects.play(sound)
+        SoundEffects.play(intoTrash ? .trash : .takeDown)
+        if !intoTrash { onFall?(photos) }
         take(photos)
         // 先暂存（⌘Z 能放回来），过一阵再进废纸篓
         ClotheslineUndo.shared.takeDown(photos.map(\.entry), disposal: .trash)
@@ -259,11 +265,12 @@ final class ClotheslineModel: ObservableObject {
         let all = items
         guard !all.isEmpty else { return }
         SoundEffects.play(.takeDown)
+        onFall?(all)
         take(all)
         ClotheslineUndo.shared.takeDown(all.map(\.entry), disposal: .trash)
     }
 
-    /// 从绳上拿下来（带动画，由视图的 transition 播放）
+    /// 从绳上拿下来：马上消失，旁边的靠拢补上
     private func take(_ photos: [ClotheslineItem]) {
         let ids = Set(photos.map(\.id))
         selectedIDs.subtract(ids)

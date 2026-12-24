@@ -151,10 +151,9 @@ struct ClotheslineView: View {
                         .opacity(shown)
                         .allowsHitTesting(shown > 0.5)
                         .zIndex(index < pinned ? 1 : 0)   // 别的从钉住的后面滑过去
-                        // 挂上来：从上面落下；拿走（拖走、取下）：缩小淡出
+                        // 挂上来：从上面落下。拿走的马上从绳上消失：取下的由 ClotheslineFall 接着画它掉下去，拖走的已经在别处了
                         .transition(Motion.isReduced ? .opacity
-                                    : .asymmetric(insertion: .opacity.combined(with: .offset(y: -30)),
-                                                  removal: .scale(scale: 0.4, anchor: .top).combined(with: .opacity)))
+                                    : .asymmetric(insertion: .opacity.combined(with: .offset(y: -30)), removal: .identity))
                         .position(x: x, y: ropeY - ClotheslineLayout.pinAbove + (ClotheslineLayout.panelHeight - ropeY) / 2)
                 }
             }
@@ -233,7 +232,7 @@ struct PeggedView: View {
                     card
                 }
             } else {
-                Color.clear.frame(width: photoSize.width, height: photoSize.height)
+                Color.clear.frame(width: item.photoSize.width, height: item.photoSize.height)
             }
         }
         .rotationEffect(.degrees(swing + item.tilt), anchor: .top)
@@ -247,43 +246,10 @@ struct PeggedView: View {
         .onChange(of: copied) { _, isCopied in if isCopied { nudge(3) } }
     }
 
-    private var photoSize: CGSize { ClotheslineLayout.photoSize(for: item.thumb.size, floats: item.floats) }
-
-    /// 完整的一张图。窗口截图、很扁很长的图浮在玻璃框里，四周留一点边、下面有影子；其他截图正好铺满
-    @ViewBuilder private var photo: some View {
-        let image = Image(nsImage: item.thumb).resizable().interpolation(.high).scaledToFit()
-        if item.floats {
-            image
-                .floating(radius: CardFrame.floatRadius(for: item.thumb.size))
-                .padding(CardFrame.floatInsets)
-                .frame(width: photoSize.width, height: photoSize.height)
-        } else {
-            image.frame(width: photoSize.width, height: photoSize.height)
-        }
-    }
-
     private var card: some View {
-        photo
-            // 同心圆角：照片的圆角 = 框的圆角 − 内边距
-            .clipShape(RoundedRectangle(cornerRadius: CardFrame.radius - CardFrame.inset, style: .continuous))
-            .overlay(PhotoEdge(cornerRadius: CardFrame.radius - CardFrame.inset))
-            .padding(CardFrame.inset)
-            .glassFrame(cornerRadius: CardFrame.radius)
-            // 选中：下边中间打个勾（不加边框）
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, Color(nsColor: Palette.accent))
-                        .font(.system(size: 17, weight: .semibold))
-                        .padding(5)
-                        .allowsHitTesting(false)
-                }
-            }
-            // 鼠标停在上面：稍微浮起来。按下、开始拖时大小不变（不再缩一下又弹回来，那样看着像闪了两下），
-            // 拖走时只平滑地变淡一次，表示它被拿起来了
-            .background(OuterShadow(shape: RoundedRectangle(cornerRadius: CardFrame.radius, style: .continuous), layers: lifted ? .liftedCard : .card))
-            .scaleEffect(lifted ? 1.035 : 1, anchor: .top)
+        // 鼠标停在上面：稍微浮起来。按下、开始拖时大小不变（不再缩一下又弹回来，那样看着像闪了两下），
+        // 拖走时只平滑地变淡一次，表示它被拿起来了
+        CardFace(item: item, selected: selected, lifted: lifted)
             .opacity(dragging ? 0.45 : 1)
             .animation(.easeOut(duration: 0.2), value: dragging)
             .overlay(alignment: .topLeading) {
@@ -353,6 +319,49 @@ struct PeggedView: View {
         withAnimation(.easeOut(duration: 0.3)) { motion.swing = degrees }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             withAnimation(.interpolatingSpring(stiffness: 38, damping: 2.4)) { motion.swing = 0 }
+        }
+    }
+}
+
+/// 一张卡片的样子：照片、玻璃框、影子。挂在绳上的和取下时掉下去的（ClotheslineFall）是同一个，接得上
+struct CardFace: View {
+    let item: ClotheslineItem
+    var selected = false
+    /// 浮起来一点
+    var lifted = false
+
+    var body: some View {
+        photo
+            // 同心圆角：照片的圆角 = 框的圆角 − 内边距
+            .clipShape(RoundedRectangle(cornerRadius: CardFrame.radius - CardFrame.inset, style: .continuous))
+            .overlay(PhotoEdge(cornerRadius: CardFrame.radius - CardFrame.inset))
+            .padding(CardFrame.inset)
+            .glassFrame(cornerRadius: CardFrame.radius)
+            // 选中：下边中间打个勾（不加边框）
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color(nsColor: Palette.accent))
+                        .font(.system(size: 17, weight: .semibold))
+                        .padding(5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(OuterShadow(shape: RoundedRectangle(cornerRadius: CardFrame.radius, style: .continuous), layers: lifted ? .liftedCard : .card))
+            .scaleEffect(lifted ? 1.035 : 1, anchor: .top)
+    }
+
+    /// 完整的一张图。窗口截图、很扁很长的图浮在玻璃框里，四周留一点边、下面有影子；其他截图正好铺满
+    @ViewBuilder private var photo: some View {
+        let image = Image(nsImage: item.thumb).resizable().interpolation(.high).scaledToFit()
+        if item.floats {
+            image
+                .floating(radius: CardFrame.floatRadius(for: item.thumb.size))
+                .padding(CardFrame.floatInsets)
+                .frame(width: item.photoSize.width, height: item.photoSize.height)
+        } else {
+            image.frame(width: item.photoSize.width, height: item.photoSize.height)
         }
     }
 }

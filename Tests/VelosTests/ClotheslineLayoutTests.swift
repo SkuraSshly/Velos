@@ -93,3 +93,15 @@ import Testing
         #expect(card.view(card, stringForToolTip: 0, point: .zero, userData: nil) == "取消钉住")
     }
 }
+
+/// 取下时掉下去，和 Tendedero 一样：掉了几成 = 时间³，掉 520 点，最后歪 tilt × 8 + 20 度
+@Suite @MainActor struct ClotheslineFallTests {
+    @Test(arguments: [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1]) func 开头几乎不动_越掉越快(time: Double) {
+        #expect(abs(ClotheslineFall.curve.value(at: time) - time * time * time) < 0.001)
+    }
+
+    @Test(arguments: [-2.6, -1, 0, 1, 2.6]) func 总往右歪(tilt: Double) {
+        #expect(abs(tilt + ClotheslineFall.turn(tilt: tilt) - (tilt * 8 + 20)) < 1e-9)
+        #expect(ClotheslineFall.turn(tilt: tilt) > 0)
+    }
+}

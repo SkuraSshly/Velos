@@ -52,7 +52,7 @@ final class ClotheslineFlight {
     }
 
     /// 全局坐标（原点在左下角）→ 画布里的坐标（原点在左上角，和 SwiftUI 一样）
-    private static func local(_ rect: CGRect, in screen: NSScreen) -> CGRect {
+    static func local(_ rect: CGRect, in screen: NSScreen) -> CGRect {
         CGRect(x: rect.minX - screen.frame.minX, y: screen.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 

@@ -57,7 +57,7 @@ struct ClotheslineGrabArea: NSViewRepresentable {
         view.dragFiles = { model.dragFiles(id) }
         view.onMovedAway = { ids, intoFinder in model.movedAway(ids, intoFinder: intoFinder) }
         view.shareFiles = { model.shareFiles(id) }
-        view.onTrash = { model.remove(id, sound: .trash) }
+        view.onTrash = { model.remove(id, intoTrash: true) }
         view.onPressChange = { pressed in model.pressedID = pressed ? id : nil }
         // 弱引用自己：菜单的闭包挂在这个视图上，强引用会互相拉着，卡片取下后视图也释放不掉
         view.menuProvider = { [weak view] in
@@ -230,7 +230,7 @@ final class ClotheslineGrabView: NSView, NSDraggingSource, NSSharingServicePicke
             // 拖到了废纸篓：系统只告诉我们，由我们取下（原图进废纸篓）
             onTrash()
         } else if !operation.isEmpty {
-            // 放下了（聊天窗口、访达、桌面……）：从绳上走了，挂在那边（缩小淡出的动画由绳子播放）
+            // 放下了（聊天窗口、访达、桌面……）：从绳上走了，挂在那边
             onMovedAway(ids, Self.isFinder(at: screenPoint))
         }
         // operation 为空：没地方接收，系统已经让它飞回绳上

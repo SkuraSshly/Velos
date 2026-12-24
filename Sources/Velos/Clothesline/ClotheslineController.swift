@@ -70,6 +70,7 @@ final class ClotheslineController {
 
     func start() {
         ScreenshotHistory.removeLegacyLinks()
+        model.onFall = { [weak self] photos in self?.fall(photos) }
         ClotheslineQuickLook.shared.cards = { [weak self] in self?.model.items.map(\.entry) ?? [] }
         ClotheslineQuickLook.shared.cardFrame = { [weak self] entry in self?.photoFrame(of: entry) }
         ClotheslineQuickLook.shared.cardImage = { [weak self] entry in self?.model.items.first { $0.id == entry.url }?.thumb }
@@ -240,6 +241,19 @@ final class ClotheslineController {
             // 真卡片出现（飞的这张在上面淡掉），落下的这张自己轻轻晃一下（见 PeggedView.land）
             self?.model.flyingIDs.remove(id)
         }
+    }
+
+    /// 取下的几张：从现在挂着的位置掉下去。正从截图位置飞过来的还没挂上，滑到看不见的地方的量不到位置，都不用掉
+    private func fall(_ photos: [ClotheslineItem]) {
+        guard let panel, let screen = panel.screen, !Motion.isReduced else { return }
+        let cards = photos.compactMap { item -> ClotheslineFall.Card? in
+            guard !model.flyingIDs.contains(item.id), let index = model.items.firstIndex(where: { $0.id == item.id }),
+                  let frame = cardFrame(of: item.entry) else { return nil }
+            let shown = ClotheslineLayout.visibility(x: frame.midX - panel.frame.minX, index: index, count: model.items.count,
+                                                     width: panel.frame.width, visible: model.visibleCount, pinned: model.pinnedLead)
+            return .init(item: item, frame: frame, lifted: frame.contains(NSEvent.mouseLocation), opacity: shown)
+        }
+        ClotheslineFall.show(cards, on: screen)
     }
 
     // MARK: - 风（和 Picline 一样：绳子放下来时，每隔 7～16 秒自己吹一阵，像一根真的绳子）

@@ -210,6 +210,30 @@ import VelosOCRKit
         }
     }
 
+    @Test func 取下的从绳上掉下去_拖走的不掉() throws {
+        ScreenshotHistory.debugDirectory = try folder()
+        let sound = Preferences.shared.soundEffects
+        Preferences.shared.soundEffects = false
+        defer { Preferences.shared.soundEffects = sound }
+        let start = Date().addingTimeInterval(-100)
+        for seed in 0..<5 { try hang(picture(seed), date: start.addingTimeInterval(Double(seed))) }
+        let model = ClotheslineModel()
+        model.reload()
+        let ids = model.items.map(\.id)
+        var fallen: [[URL]] = []
+        model.onFall = { photos in
+            fallen.append(photos.map(\.id))
+            #expect(photos.allSatisfy { photo in model.items.contains { $0.id == photo.id } })   // 还挂着，位置量得到
+        }
+        model.movedAway([ids[0]])               // 拖到别处
+        model.remove(ids[1], intoTrash: true)   // 拖到废纸篓
+        #expect(fallen.isEmpty)
+        model.remove(ids[2])
+        model.removeAll()
+        #expect(fallen == [[ids[2]], Array(ids[3...])])
+        #expect(model.items.isEmpty)
+    }
+
     @Test func 在访达里移动存好的文件_绳上的不受影响() throws {
         ScreenshotHistory.debugDirectory = try folder()
         let place = try folder(), image = picture(1)
