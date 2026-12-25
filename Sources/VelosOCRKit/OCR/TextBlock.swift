@@ -85,6 +85,7 @@ struct TextBlock: Sendable {
     }
 
     var isChinese: Bool { language?.isChinese ?? false }
+    var isEastAsian: Bool { isChinese || language == .japanese || language == .korean }
     var needsWordSpacing: Bool { language?.needsWordSpacing ?? true }
     var widestLineWidth: Double { Double(widest?.box.width ?? 0) }
 

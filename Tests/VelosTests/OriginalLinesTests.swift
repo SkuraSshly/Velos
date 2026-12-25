@@ -59,6 +59,7 @@ struct OriginalLinesTests {
         ["明月几时有？把酒问青天。", "不知天上宫阙，今夕是何年。", "我欲乘风归去，又恐琼楼玉宇，", "高处不胜寒。", "起舞弄清影，何似在人间。"],
         ["买牛奶", "给妈妈打电话", "去照相馆取照片", "浇花"],
         ["ホットコーヒー", "アイスカフェラテ", "本日のケーキセット", "抹茶アイス"],
+        ["별을 노래하는 마음으로", "모든 죽어가는 것을 사랑해야지", "그리고 나한테 주어진 길을", "걸어가야겠다."],
     ])
     func 诗_菜单_清单_一行还是一行(_ rows: [String]) {
         #expect(compose(rows) == rows.joined(separator: "\n"))
@@ -82,6 +83,25 @@ struct OriginalLinesTests {
     func 被窗口挤断的文章_接成一段(_ text: String, width: Double) {
         let rows = wrap(text, width: width)
         #expect(!compose(rows).contains("\n"), "\(rows)")
+    }
+
+    @Test(arguments: [
+        ["Nora", "Are you still coming on Saturday? We moved the start to four because the hall is only free until eight.", "Sam", "Yes!", "I will bring the speakers and the long cable, but someone else has to pick up the cake."],
+        ["小林", "星期六你还来吗？场地只能用到晚上八点，所以我们把开始的时间提前到了四点。", "阿树", "来！", "音箱和长的那根线我带过去，不过蛋糕得麻烦别人去取一下。"],
+        ["自動アップデート", "新しいバージョンをバックグラウンドで読み込み、終了したときに入れます。", "言語", "メニューで使う言語を選びます。開き直すと切り替わります。"],
+        ["Latest", "City council approves new bicycle lanes along the river", "Museum reopens after two years of repairs", "Heavy rain expected in the north this weekend", "Local bakery wins national bread prize"],
+    ], [240.0, 330, 500])
+    func 聊天_设置_新闻_短行照旧_折行的长句接上(_ items: [String], width: Double) {
+        #expect(compose(items.flatMap { wrap($0, width: width) }) == items.joined(separator: "\n"))
+    }
+
+    @Test(arguments: ["•", "・", "• "], [200.0, 260])
+    func 列表里折行的一项_接上(_ mark: String, width: Double) {
+        // 中文、日文识别出来，符号后面常常没有空格
+        let items = ["修复从网络文件夹打开很大的文档时会退出的问题", "搜索更快", "边栏会记住上次的宽度"].map { mark + $0 }
+        let rows = items.flatMap { wrap($0, width: width) }
+        let hanging = Dictionary(uniqueKeysWithValues: rows.indices.filter { !rows[$0].hasPrefix(mark) }.map { ($0, 0.8) })
+        #expect(compose(rows, indents: hanging) == items.joined(separator: "\n"))
     }
 
     @Test func 从右往左写的文章_接成一段() {

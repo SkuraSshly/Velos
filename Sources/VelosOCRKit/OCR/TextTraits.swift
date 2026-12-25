@@ -25,6 +25,12 @@ enum TextTraits {
         return first.isLetter && first.isLowercase
     }
 
+    /// 第一个词是首字母大写的（全大写的不算）
+    static func startsCapitalized(_ text: String) -> Bool {
+        let letters = text.filter(\.isLetter).prefix(2)
+        return letters.first?.isUppercase == true && letters.last?.isLowercase == true
+    }
+
     static func firstWord(_ text: String) -> String {
         text.components(separatedBy: " ").first ?? ""
     }
@@ -153,8 +159,9 @@ enum TextTraits {
         var index = 0
         while index < characters.count, "ivxIVX".contains(characters[index]) { index += 1 }
         if index > 0, index < characters.count, characters[index] == "." { return true }
-        // 项目符号 + 空白
-        if "•-*§¶►▪▫○●◦◾◽".contains(first), characters.count >= 2, characters[1] == " " || characters[1] == "\t" {
+        // 项目符号；中文、日文里后面的空白常常认不出来，「-」「*」这些平常也用的才要求有
+        if "•►▪▫●◦◾◽·・".contains(first) { return true }
+        if "-*§¶○".contains(first), characters.count >= 2, characters[1] == " " || characters[1] == "\t" {
             return true
         }
         // [数字] + 空白

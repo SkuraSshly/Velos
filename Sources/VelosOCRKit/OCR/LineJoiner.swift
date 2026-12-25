@@ -120,8 +120,8 @@ struct LineJoiner {
             return .paragraph
         }
 
-        // 7. 作者自己分好的行：逐行断开
-        if b.keepsLines { return .newline }
+        // 7. 作者自己分好的行：逐行断开；夹在里面的长句子被窗口挤断的，照样接起来
+        if b.keepsLines { return LineKeeper.isCutOff(previous, current, start: first, in: b) ? byLanguage() : .newline }
 
         // 8. 列表
         if currentIsList {
