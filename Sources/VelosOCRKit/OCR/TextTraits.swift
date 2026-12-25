@@ -25,11 +25,6 @@ enum TextTraits {
         return first.isLetter && first.isLowercase
     }
 
-    static func startsUppercase(_ text: String) -> Bool {
-        guard let first = text.first else { return false }
-        return first.isLetter && first.isUppercase
-    }
-
     static func firstWord(_ text: String) -> String {
         text.components(separatedBy: " ").first ?? ""
     }
@@ -57,6 +52,24 @@ enum TextTraits {
     static func isASCIIWord(_ word: String) -> Bool {
         let letters = word.filter(\.isLetter)
         return !letters.isEmpty && letters.allSatisfy(\.isASCII)
+    }
+
+    /// 行首不能拆开的一截：一个汉字或假名、一整个词，连同前面的括号引号和后面不能放在行首的标点
+    static func unbreakableHead(_ text: String) -> String {
+        var head = "", isStarted = false, isSingle = false
+        for character in text {
+            if character.isWhitespace, isStarted { break }
+            let isMark = character.isWhitespace || isPunctuation(character) || "ー々っゃゅょぁぃぅぇぉッャュョァィゥェォヵヶ".contains(character)
+            if isStarted, !isMark, isSingle || breaksAnywhere(character) { break }
+            head.append(character)
+            if !isStarted, !isMark { isStarted = true; isSingle = breaksAnywhere(character) }
+        }
+        return head
+    }
+
+    /// 前后都能换行的字：汉字、假名
+    private static func breaksAnywhere(_ character: Character) -> Bool {
+        isHan(character) || character.unicodeScalars.allSatisfy { (0x3040...0x30FF).contains($0.value) }
     }
 
     /// 切词：汉字一个字算一个词，其他字符连在一起算一个词；空白和大部分标点是分隔符
@@ -188,9 +201,14 @@ enum TextTraits {
     /// 用 13pt 系统字体测量文字宽度，按比例估计这行文字在图片里的字号
     static func estimatedFontSize(_ text: String, width: Double) -> Double {
         let base = NSFont.systemFontSize
-        guard !text.isEmpty else { return base }
-        let measured = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: base)]).width
+        let measured = self.width(of: text, fontSize: base)
         guard measured > 0 else { return base }
         return width * base / measured
+    }
+
+    /// 用系统字体排出来有多宽
+    static func width(of text: String, fontSize: Double) -> Double {
+        let base = NSFont.systemFontSize
+        return (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: base)]).width * fontSize / base
     }
 }

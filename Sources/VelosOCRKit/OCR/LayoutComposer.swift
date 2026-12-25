@@ -14,6 +14,9 @@ struct LayoutComposer {
     }
 
     func compose(_ lines: [OCRLine]) -> Output {
+        // 阿拉伯语这类从右往左写的，左右翻过来再排，后面就都按从左往右来
+        let isRightToLeft = (language ?? detector.detect(lines.map(\.text).joined(separator: "\n")))?.localeLanguage.characterDirection == .rightToLeft
+        let lines = isRightToLeft ? lines.map { $0.moved(to: CGRect(x: 1 - $0.box.maxX, y: $0.box.minY, width: $0.box.width, height: $0.box.height)) } : lines
         var bandTexts: [String] = []
         var confidenceTotal = 0.0, blockCount = 0
         for band in splitIntoBands(lines) {
@@ -21,7 +24,7 @@ struct LayoutComposer {
                 let ordered = readingOrder(column)
                 let blockLanguage = language ?? detector.detect(ordered.map(\.text).joined(separator: "\n"))
                 var block = TextBlock(lines: ordered, language: blockLanguage, imageSize: imageSize)
-                block.isPoetry = PoetryClassifier.isPoetry(block)
+                block.keepsLines = LineKeeper.keepsLines(block)
                 return block
             }
             var bandText = ""

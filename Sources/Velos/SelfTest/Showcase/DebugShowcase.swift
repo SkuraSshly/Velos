@@ -338,7 +338,7 @@ enum DebugShowcase {
         let pixels = verse.offsetBy(dx: origin.x, dy: origin.y).applying(.init(scaleX: scale, y: scale))
         guard let crop = desktopImage(for: screen, .book)?.cropping(to: pixels), let recognized = try? await OCRClient.shared.recognize(crop, pointSize: verse.size) else { return }
         if await LanguageAvailability().status(from: Locale.Language(identifier: "en"), to: Locale.Language(identifier: "zh-Hans")) != .installed {
-            TranslationModel.debugTranslator = { _, _, _ in "真的会有一个早晨吗？有白天这种东西吗？如果我和他们一样高，我能从山上看到它吗？" }
+            TranslationModel.debugTranslator = { _, _, _ in "真的会有一个早晨吗？\n有白天这种东西吗？\n我可以从山上看到它吗\n如果我和他们一样高呢？" }
         }
         let model = TranslationModel(result: recognized, recognitionTime: .milliseconds(180))
         model.use(.apple)

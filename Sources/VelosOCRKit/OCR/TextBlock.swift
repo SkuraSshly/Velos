@@ -43,14 +43,14 @@ struct TextBlock: Sendable {
     private(set) var minLineHeight = 1.0
     private(set) var averageLineHeight = 0.0
     private(set) var averageLineSpacing = 0.0
+    /// 平常两行之间隔多远（行中线到行中线，取中位数）
+    private(set) var typicalLinePitch = 0.0
     private(set) var leftmost: OCRLine?
     private(set) var rightmost: OCRLine?
     private(set) var widest: OCRLine?
-    private(set) var characterCount = 0
-    private(set) var punctuationCount = 0
     private(set) var confidence: Float = 0
-    /// 这一栏是不是诗歌（逐行断开）
-    var isPoetry = false
+    /// 行是作者自己分好的（诗、歌词、菜单、清单）：逐行断开
+    var keepsLines = false
 
     init(lines: [OCRLine], language: TranslateLanguage?, imageSize: CGSize) {
         self.lines = lines
@@ -59,7 +59,6 @@ struct TextBlock: Sendable {
         guard !lines.isEmpty else { return }
 
         var totalHeight = 0.0
-        var mostCharacters: OCRLine?
         for line in lines {
             let height = Double(line.box.height)
             totalHeight += height
@@ -67,10 +66,6 @@ struct TextBlock: Sendable {
             if line.box.minX < leftmost?.box.minX ?? .greatestFiniteMagnitude { leftmost = line }
             if line.box.width > widest?.box.width ?? 0 { widest = line }
             if line.box.maxX > rightmost?.box.maxX ?? 0 { rightmost = line }
-            if line.text.count > mostCharacters?.text.count ?? -1 { mostCharacters = line }
-            let punctuation = TextTraits.punctuationCount(line.text)
-            punctuationCount += punctuation
-            characterCount += line.text.count - punctuation
         }
         averageLineHeight = totalHeight / Double(lines.count)
 
@@ -84,13 +79,13 @@ struct TextBlock: Sendable {
             }
         }
         if spacingCount > 0 { averageLineSpacing = spacingTotal / Double(spacingCount) }
+        let pitches = zip(lines, lines.dropFirst()).map(Self.linePitch).sorted()
+        if !pitches.isEmpty { typicalLinePitch = pitches[(pitches.count - 1) / 2] }
         confidence = lines.map(\.confidence).reduce(0, +) / Float(lines.count)
     }
 
     var isChinese: Bool { language?.isChinese ?? false }
     var needsWordSpacing: Bool { language?.needsWordSpacing ?? true }
-    var charactersPerLine: Double { Double(characterCount) / Double(max(lines.count, 1)) }
-    var punctuationPerLine: Double { Double(punctuationCount) / Double(max(lines.count, 1)) }
     var widestLineWidth: Double { Double(widest?.box.width ?? 0) }
 
     /// 超过这个间隙就算「行距大」
@@ -103,6 +98,11 @@ struct TextBlock: Sendable {
     /// 上一行底边到下一行顶边的距离（正数表示有空隙）
     static func verticalGap(upper: OCRLine, lower: OCRLine) -> Double {
         Double(upper.box.minY - lower.box.maxY)
+    }
+
+    /// 两行中线的距离。识别出来的行有高有矮，中线比空隙稳
+    private static func linePitch(upper: OCRLine, lower: OCRLine) -> Double {
+        Double(upper.box.midY - lower.box.midY)
     }
 
     /// 是否换到了新的一行（不是左右并排在同一行）
@@ -154,7 +154,19 @@ struct TextBlock: Sendable {
         guard let reference = reference ?? rightmost else { return false }
         let gap = Double((reference.box.maxX - line.box.maxX) * imageSize.width)
         let remaining = gap / characterWidth(line, with: reference)
-        return remaining < minimumRemaining(line: line, next: next) / strictness.value
+        return remaining < minimumRemaining(line: line, next: next) / strictness.value || !hasRoom(after: line, for: next, reference: reference)
+    }
+
+    /// 换行的时候后面还放得下下一行的开头：不是写到头才换的
+    func hasRoom(after line: OCRLine, for next: OCRLine, reference: OCRLine? = nil) -> Bool {
+        room(after: line, for: next, reference: reference) > 0.5   // 留半个字的余量：识别出来的位置有误差
+    }
+
+    /// 行尾空着的地方放下下一行的开头之后，还剩几个字宽；负数就是放不下
+    func room(after line: OCRLine, for next: OCRLine, reference: OCRLine? = nil) -> Double {
+        guard let reference = reference ?? rightmost else { return 0 }
+        let gap = Double((reference.box.maxX - line.box.maxX) * imageSize.width), size = fontSize(of: next)
+        return (gap - TextTraits.width(of: TextTraits.unbreakableHead(next.text), fontSize: size)) / size
     }
 
     /// 长行判断的阈值：剩余空间少于多少个字就算长行
@@ -186,6 +198,12 @@ struct TextBlock: Sendable {
     /// 行距是否偏大
     func hasBigSpacing(_ upper: OCRLine, _ lower: OCRLine, strictness: Strictness = .normal) -> Bool {
         Self.verticalGap(upper: upper, lower: lower) / bigSpacingThreshold > strictness.value
+    }
+
+    /// 比这一栏平常的两行明显隔得远：作者分的段
+    func hasParagraphGap(_ upper: OCRLine, _ lower: OCRLine) -> Bool {
+        let pitch = Self.linePitch(upper: upper, lower: lower)
+        return lines.count > 2 && pitch > typicalLinePitch * 1.25 && pitch - typicalLinePitch > averageLineHeight * 0.35
     }
 
     /// 两行估计字号之差

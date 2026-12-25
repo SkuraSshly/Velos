@@ -36,7 +36,7 @@ enum LineJoin: Sendable, Equatable {
 /// 把一栏里逐行识别出的文字合并成段落：逐对判断相邻两行该换行、分段还是接在一起。
 ///
 /// 判断依据按可靠程度从高到低排列，先命中的生效：
-/// 同一行 → 连字符 → 字号突变 → 大缩进 → 信件格式 → 行距 → 诗歌 → 列表 → 中文对仗 → 左边缘不齐 → 左边缘对齐 → 默认接续。
+/// 同一行 → 连字符 → 字号突变 → 大缩进 → 信件格式 → 行距 → 作者自己分好的行 → 列表 → 中文对仗 → 左边缘不齐 → 左边缘对齐 → 默认接续。
 struct LineJoiner {
     let block: TextBlock
     let detector: LanguageDetector
@@ -99,8 +99,8 @@ struct LineJoiner {
         // 3. 字号明显变化（标题与正文）
         if b.hasDifferentFontSize(previous, current, strictness: .factor(2.0)) { return .paragraph }
 
-        // 4. 明显缩进，且上一行没写满
-        if b.isIndented(current, from: previous, strictness: .strict), !previousIsLong { return .paragraph }
+        // 4. 明显缩进，且上一行没写满（诗里常常隔行缩进，不算分段）
+        if b.isIndented(current, from: previous, strictness: .strict), !previousIsLong, !b.keepsLines { return .paragraph }
 
         // 5. 信件格式：右对齐的日期之后是左对齐的称呼
         if previousIsLong, b.widestLineWidth > 0,
@@ -113,17 +113,15 @@ struct LineJoiner {
             if !previousIsLong { return .paragraph }
             if previousEndsSentence, !currentStartsLowercase { return .paragraph }
         }
-        if bigSpacing {
-            if previousIsLong, currentStartsLowercase, !currentIsList { return byLanguage() }   // 跨页接续
+        // 稍微多空一点的，要上一行说完了或者没写到头才算：行首有引号之类时，识别出来的位置会偏一点
+        if bigSpacing || (b.hasParagraphGap(previous, current) && (previousEndsSentence || !previousIsLong)) {
+            if previousIsLong, currentStartsLowercase, !currentIsList, !b.keepsLines { return byLanguage() }   // 跨页接续
             if currentIsList, firstIsList { return .newline }
             return .paragraph
         }
 
-        // 7. 诗歌：逐行断开，左边缘差很多或行距大时分段
-        if b.isPoetry {
-            let farApart = !b.isAligned(current, previous, strictness: .strict) || bigSpacing
-            return farApart ? .paragraph : .newline
-        }
+        // 7. 作者自己分好的行：逐行断开
+        if b.keepsLines { return .newline }
 
         // 8. 列表
         if currentIsList {
